@@ -24,9 +24,13 @@
     let decryptedFileBlob = null;
     let decryptedFileName = "decrypted_file";
 
-    const MARKER = "SALIST";
-    const MARKER_V4 = "SALISTv4";
-    const WM = [83, 65, 76, 73, 83, 84, 50, 48, 50, 53];
+    const C = window.SalistCore;
+    if (!C) {
+        throw new Error("SalistCore (salist_core.js) must be loaded before app.js");
+    }
+
+    const MARKER = C.MARKER;
+    const MARKER_V4 = C.MARKER_V4;
     const MAX_FILE = 50 * 1024 * 1024;
     const isTg = !!(window.Telegram && window.Telegram.WebApp);
 
@@ -34,10 +38,6 @@
     function s(k, v) { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { return null; } }
     function $(id) { return document.getElementById(id); }
     function $$(sel) { return document.querySelectorAll(sel); }
-
-    function hasSubtle() {
-        return !!(typeof window !== 'undefined' && window.crypto && window.crypto.subtle && typeof window.crypto.subtle.importKey === 'function');
-    }
 
     // Universal cross-browser file reader (supporting mobile webviews, Safari iOS, etc.)
     function readFileAsArrayBuffer(file) {
@@ -60,169 +60,10 @@
         });
     }
 
-    // --- MODERN CRYPTOGRAPHY: Web Crypto AES-256-GCM + PBKDF2 (250,000 iter) ---
-    async function deriveKey(password, salt) {
-        if (!hasSubtle()) {
-            throw new Error("Web Crypto API is only available over HTTPS. Please access via https://");
-        }
-        const keyMaterial = await crypto.subtle.importKey(
-            "raw", new TextEncoder().encode(password), { name: "PBKDF2" }, false, ["deriveKey"]
-        );
-        return await crypto.subtle.deriveKey(
-            { name: "PBKDF2", salt: salt, iterations: 250000, hash: "SHA-256" },
-            keyMaterial, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]
-        );
-    }
-
-    async function aesGcmEncrypt(plainBytes, password) {
-        const salt = crypto.getRandomValues(new Uint8Array(16));
-        const iv = crypto.getRandomValues(new Uint8Array(12));
-        const key = await deriveKey(password, salt);
-        const cipherBuffer = await crypto.subtle.encrypt({ name: "AES-GCM", iv: iv }, key, plainBytes);
-        const cipherBytes = new Uint8Array(cipherBuffer);
-
-        // Container: [Magic (8B: SALISTv4)] + [Salt (16B)] + [IV (12B)] + [Ciphertext + Tag]
-        const magic = new TextEncoder().encode("SALISTv4");
-        const result = new Uint8Array(8 + 16 + 12 + cipherBytes.length);
-        result.set(magic, 0);
-        result.set(salt, 8);
-        result.set(iv, 24);
-        result.set(cipherBytes, 36);
-        return result;
-    }
-
-    async function aesGcmDecrypt(containerBytes, password) {
-        const magicStr = new TextDecoder().decode(containerBytes.subarray(0, 8));
-        if (magicStr !== "SALISTv4") throw new Error("Invalid V4 Container");
-        const salt = containerBytes.subarray(8, 24);
-        const iv = containerBytes.subarray(24, 36);
-        const cipherBytes = containerBytes.subarray(36);
-        const key = await deriveKey(password, salt);
-        const plainBuffer = await crypto.subtle.decrypt({ name: "AES-GCM", iv: iv }, key, cipherBytes);
-        return new Uint8Array(plainBuffer);
-    }
-
-    // Multi-Layer Cascaded V4 Encrypt & Decrypt (with pure-JS fallback if WebCrypto is disabled)
-    async function multiLayerV4Encrypt(plainBytes, keys) {
-        if (hasSubtle()) {
-            let data = plainBytes;
-            for (const k of keys) {
-                data = await aesGcmEncrypt(data, k);
-            }
-            return data;
-        } else {
-            // Pure JS authenticated fallback container
-            const enc = compactEncrypt(plainBytes, keys);
-            const magic = new TextEncoder().encode("SALISTjs");
-            const result = new Uint8Array(8 + enc.length);
-            result.set(magic, 0);
-            result.set(enc, 8);
-            return result;
-        }
-    }
-
-    async function multiLayerV4Decrypt(cipherBytes, keys) {
-        const magicStr = new TextDecoder().decode(cipherBytes.subarray(0, 8));
-        if (magicStr === "SALISTjs") {
-            const enc = cipherBytes.subarray(8);
-            const res = compactDecrypt(enc, keys);
-            if (!res.verified) throw new Error("Authentication failed or incorrect key");
-            return res.data;
-        }
-        if (magicStr !== "SALISTv4") throw new Error("Invalid container format");
-        if (!hasSubtle()) {
-            throw new Error("This file was encrypted with AES-256-GCM. Please open this page via HTTPS to decrypt.");
-        }
-        let data = cipherBytes;
-        for (let i = keys.length - 1; i >= 0; i--) {
-            data = await aesGcmDecrypt(data, keys[i]);
-        }
-        return data;
-    }
-
-    // --- ULTRA-COMPACT TEXT CIPHER (Minimal Output Length ~ Input Length) ---
-    function compactEncrypt(plainBytes, keys) {
-        let data = plainBytes;
-        for (const k of keys) {
-            let keyBig = 0n;
-            for (let i = 0; i < k.length; i++) {
-                keyBig = (keyBig << 5n) - keyBig + BigInt(k.charCodeAt(i));
-            }
-            const sc = new SC(keyBig || 123456789n);
-            data = sc.enc(data);
-        }
-        const crc = SalistZip.crc32(plainBytes) & 0xFFFF;
-        const res = new Uint8Array(data.length + 2);
-        res.set(data, 0);
-        res[data.length] = (crc >> 8) & 0xFF;
-        res[data.length + 1] = crc & 0xFF;
-        return res;
-    }
-
-    function compactDecrypt(cipherWithCrc, keys) {
-        if (cipherWithCrc.length < 2) throw new Error("Too short");
-        const dataLen = cipherWithCrc.length - 2;
-        const cipherBytes = cipherWithCrc.subarray(0, dataLen);
-        const expectedCrc = (cipherWithCrc[dataLen] << 8) | cipherWithCrc[dataLen + 1];
-
-        let data = cipherBytes;
-        for (let i = keys.length - 1; i >= 0; i--) {
-            const k = keys[i];
-            let keyBig = 0n;
-            for (let j = 0; j < k.length; j++) {
-                keyBig = (keyBig << 5n) - keyBig + BigInt(k.charCodeAt(j));
-            }
-            const sc = new SC(keyBig || 123456789n);
-            data = sc.dec(data);
-        }
-
-        const calcCrc = SalistZip.crc32(data) & 0xFFFF;
-        const verified = (calcCrc === expectedCrc);
-        return { data, verified };
-    }
-
-    // Legacy Stream Cipher
-    class SC {
-        constructor(k) { this.k = BigInt(k); this.s = this.init(); }
-        init() {
-            let s = [];
-            for (let i = 0; i < 256; i++) s[i] = i;
-            let j = 0, k = this.k;
-            for (let i = 0; i < 256; i++) {
-                j = (j + s[i] + Number(k & 0xFFn)) % 256;
-                k = k >> 8n;
-                [s[i], s[j]] = [s[j], s[i]];
-            }
-            return s;
-        }
-        prga(n) {
-            let s = [...this.s], i = 0, j = 0, o = [];
-            for (let c = 0; c < n; c++) {
-                i = (i + 1) % 256;
-                j = (j + s[i]) % 256;
-                [s[i], s[j]] = [s[j], s[i]];
-                o.push(s[(s[i] + s[j]) % 256]);
-            }
-            return o;
-        }
-        enc(d) {
-            const b = typeof d === 'string' ? new TextEncoder().encode(d) : d;
-            const k = this.prga(b.length);
-            const r = new Uint8Array(b.length);
-            for (let i = 0; i < b.length; i++) r[i] = b[i] ^ k[i];
-            return r;
-        }
-        dec(d) { return this.enc(d); }
-    }
-
-    function u8b64(a) { let b = ''; for (let i = 0; i < a.length; i++) b += String.fromCharCode(a[i]); return btoa(b); }
-    function b64u8(s) { const b = atob(s); const a = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return a; }
-
-    function genKey() {
-        const arr = new Uint8Array(16);
-        crypto.getRandomValues(arr);
-        return '0x' + Array.from(arr).map(b => b.toString(16).padStart(2, '0')).join('').toUpperCase();
-    }
+    // --- CRYPTOGRAPHY DELEGATED TO SalistCore ---
+    const u8b64 = C.u8b64;
+    const b64u8 = C.b64u8;
+    const genKey = C.generateKey;
 
     function getKeys() {
         const k = [];
@@ -232,229 +73,85 @@
         return k;
     }
 
-    function mEncLegacy(d, keys) {
-        let r = typeof d === 'string' ? new TextEncoder().encode(d) : d;
-        for (const k of keys) { const c = new SC(BigInt(k)); r = c.enc(r); }
-        return r;
-    }
-
-    function mDecLegacy(d, keys) {
-        let r = d;
-        for (let i = keys.length - 1; i >= 0; i--) { const c = new SC(BigInt(keys[i])); r = c.dec(r); }
-        return r;
-    }
-
-    // --- WATERMARK & STEGANOGRAPHY ---
-    function addWM(id) {
-        const d = id.data;
-        for (let i = 0; i < WM.length; i++) {
-            for (let b = 0; b < 8; b++) {
-                const p = i * 8 + b;
-                if (p * 4 < d.length) d[p * 4] = (d[p * 4] & 0xFE) | ((WM[i] >> b) & 1);
-            }
-        }
-        return id;
-    }
-
-    function hasWM(id) {
-        const d = id.data;
-        let m = 0;
-        for (let i = 0; i < Math.min(WM.length, 10); i++) {
-            let e = 0;
-            for (let b = 0; b < 8; b++) {
-                const p = i * 8 + b;
-                if (p * 4 < d.length) e |= (d[p * 4] & 1) << b;
-            }
-            if (e === WM[i]) m++;
-        }
-        return m >= 5;
-    }
-
+    // --- IMAGE & STEGANOGRAPHY CANVAS ADAPTERS ---
     function embedTxt(cv, cx, txt, keys) {
         const id = cx.getImageData(0, 0, cv.width, cv.height);
-        const d = id.data;
-        const w = cv.width, h = cv.height;
-        const enc = compactEncrypt(new TextEncoder().encode(txt), keys);
-
-        const crc = SalistZip.crc32(enc) & 0xFFFF;
-        const payload = new Uint8Array(8 + enc.length);
-        payload[0] = 83; payload[1] = 76; payload[2] = 83; payload[3] = 84; // 'SLST'
-        payload[4] = (enc.length >> 8) & 0xFF;
-        payload[5] = enc.length & 0xFF;
-        payload.set(enc, 6);
-        payload[6 + enc.length] = (crc >> 8) & 0xFF;
-        payload[7 + enc.length] = crc & 0xFF;
-
-        const bits = [];
-        for (let i = 0; i < payload.length; i++) {
-            const b = payload[i];
-            for (let j = 7; j >= 0; j--) bits.push((b >> j) & 1);
-        }
-
-        const cellW = 4, cellH = 4;
-        const bitBlockW = cellW * 2, bitBlockH = cellH;
-        const cols = Math.floor(w / bitBlockW);
-        const rows = Math.floor(h / bitBlockH);
-        const maxBits = cols * rows;
-
-        if (bits.length > maxBits) {
-            const full = "SL" + u8b64(enc) + "ED";
-            const bin = [];
-            for (let i = 0; i < full.length; i++) {
-                const b = full.charCodeAt(i);
-                for (let j = 7; j >= 0; j--) bin.push((b >> j) & 1);
-            }
-            for (let i = 0; i < bin.length && i * 4 < d.length; i++) {
-                d[i * 4] = (d[i * 4] & 0xFE) | bin[i];
-            }
-            cx.putImageData(id, 0, 0);
-            return;
-        }
-
-        const delta = 28;
-        for (let bi = 0; bi < bits.length; bi++) {
-            const bit = bits[bi];
-            const col = bi % cols;
-            const row = Math.floor(bi / cols);
-            const bx = col * bitBlockW;
-            const by = row * bitBlockH;
-
-            for (let y = by; y < by + cellH; y++) {
-                for (let x = bx; x < bx + cellW; x++) {
-                    const pi = (y * w + x) * 4;
-                    if (bit === 1) {
-                        d[pi] = Math.min(255, d[pi] + delta);
-                        d[pi + 1] = Math.min(255, d[pi + 1] + delta);
-                        d[pi + 2] = Math.min(255, d[pi + 2] + delta);
-                    } else {
-                        d[pi] = Math.max(0, d[pi] - delta);
-                        d[pi + 1] = Math.max(0, d[pi + 1] - delta);
-                        d[pi + 2] = Math.max(0, d[pi + 2] - delta);
-                    }
-                }
-                for (let x = bx + cellW; x < bx + bitBlockW; x++) {
-                    const pi = (y * w + x) * 4;
-                    if (bit === 1) {
-                        d[pi] = Math.max(0, d[pi] - delta);
-                        d[pi + 1] = Math.max(0, d[pi + 1] - delta);
-                        d[pi + 2] = Math.max(0, d[pi + 2] - delta);
-                    } else {
-                        d[pi] = Math.min(255, d[pi] + delta);
-                        d[pi + 1] = Math.min(255, d[pi + 1] + delta);
-                        d[pi + 2] = Math.min(255, d[pi + 2] + delta);
-                    }
-                }
-            }
-        }
+        C.stegoEmbedRGBA(id.data, cv.width, cv.height, txt, keys, true);
         cx.putImageData(id, 0, 0);
     }
 
     function extractTxt(cv, cx, keys) {
         const id = cx.getImageData(0, 0, cv.width, cv.height);
-        const d = id.data;
-        const w = cv.width, h = cv.height;
-
-        const cellW = 4, cellH = 4;
-        const bitBlockW = cellW * 2, bitBlockH = cellH;
-        const cols = Math.floor(w / bitBlockW);
-        const rows = Math.floor(h / bitBlockH);
-        const totalBits = cols * rows;
-
-        if (totalBits >= 64) {
-            const bits = [];
-            for (let bi = 0; bi < totalBits; bi++) {
-                const col = bi % cols;
-                const row = Math.floor(bi / cols);
-                const bx = col * bitBlockW;
-                const by = row * bitBlockH;
-
-                let sum1 = 0, sum2 = 0;
-                for (let y = by; y < by + cellH; y++) {
-                    for (let x = bx; x < bx + cellW; x++) {
-                        const pi = (y * w + x) * 4;
-                        sum1 += (d[pi] + d[pi + 1] + d[pi + 2]);
-                    }
-                    for (let x = bx + cellW; x < bx + bitBlockW; x++) {
-                        const pi = (y * w + x) * 4;
-                        sum2 += (d[pi] + d[pi + 1] + d[pi + 2]);
-                    }
-                }
-                bits.push(sum1 > sum2 ? 1 : 0);
-            }
-
-            const bytes = [];
-            for (let i = 0; i + 8 <= bits.length; i += 8) {
-                let b = 0;
-                for (let j = 0; j < 8; j++) b = (b << 1) | bits[i + j];
-                bytes.push(b);
-            }
-
-            if (bytes.length >= 8 && bytes[0] === 83 && bytes[1] === 76 && bytes[2] === 83 && bytes[3] === 84) {
-                const encLen = (bytes[4] << 8) | bytes[5];
-                if (encLen > 0 && bytes.length >= 8 + encLen) {
-                    const encBytes = new Uint8Array(bytes.slice(6, 6 + encLen));
-                    const storedCrc = (bytes[6 + encLen] << 8) | bytes[7 + encLen];
-                    const calcCrc = SalistZip.crc32(encBytes) & 0xFFFF;
-                    if (storedCrc === calcCrc) {
-                        try {
-                            const res = compactDecrypt(encBytes, keys);
-                            return new TextDecoder().decode(res.data);
-                        } catch (e) { }
-                    }
-                }
-            }
-        }
-
-        const bin = [];
-        for (let i = 0; i < Math.min(d.length / 4, 100000); i++) {
-            bin.push(d[i * 4] & 1);
-        }
-        let txt = '';
-        for (let i = 0; i + 8 <= bin.length; i += 8) {
-            let b = 0;
-            for (let j = 0; j < 8; j++) b = (b << 1) | bin[i + j];
-            txt += String.fromCharCode(b);
-            if (txt.endsWith("ED") && txt.includes("SL")) break;
-        }
-        const hi = txt.indexOf("SL");
-        if (hi !== -1) {
-            const ei = txt.indexOf("ED", hi);
-            if (ei !== -1) {
-                try {
-                    const enc = b64u8(txt.substring(hi + 2, ei));
-                    const res = compactDecrypt(enc, keys);
-                    return new TextDecoder().decode(res.data);
-                } catch (e) {
-                    try {
-                        const enc = b64u8(txt.substring(hi + 2, ei));
-                        return new TextDecoder().decode(mDecLegacy(enc, keys));
-                    } catch (e2) { return null; }
-                }
-            }
-        }
-        return null;
+        const res = C.stegoExtractRGBA(id.data, cv.width, cv.height, keys);
+        return res.found ? res.text : null;
     }
 
     function procImg(cv, cx, keys, enc) {
         const id = cx.getImageData(0, 0, cv.width, cv.height);
-        const d = id.data;
-        let ck = 0n;
-        for (const k of keys) {
-            try { ck ^= BigInt(k); } catch (e) { }
-        }
-        const c = new SC(ck || 123456789n);
-        const ks = c.prga(d.length);
-        for (let i = 0; i < d.length; i += 4) {
-            d[i] ^= ks[i];
-            d[i + 1] ^= ks[i + 1];
-            d[i + 2] ^= ks[i + 2];
-        }
-        if (enc) addWM(id);
+        C.processImageRGBA(id.data, keys, enc, true);
         cx.putImageData(id, 0, 0);
     }
 
     // --- CLIPBOARD & FILE HELPERS ---
+    // Native bridge (Android shell): two-way request/response over the
+    // AndroidBridge JavaScriptChannel with window.__bridgeApply callbacks.
+    window.__bridgeWaiters = window.__bridgeWaiters || {};
+    window.__bridgeId = window.__bridgeId || 0;
+    window.__bridgeApply = function (s) {
+        try {
+            const m = JSON.parse(s);
+            const w = window.__bridgeWaiters[m.id];
+            if (w) {
+                delete window.__bridgeWaiters[m.id];
+                if (m.err) w.reject(new Error(m.err));
+                else w.resolve(m.value);
+            }
+        } catch (e) { }
+    };
+
+    function bridgeAvailable() {
+        return !!(window.AndroidBridge && typeof window.AndroidBridge.postMessage === 'function');
+    }
+
+    function bridgeCall(type, payload) {
+        return new Promise((resolve, reject) => {
+            if (!bridgeAvailable()) { reject(new Error('no bridge')); return; }
+            const id = ++window.__bridgeId;
+            window.__bridgeWaiters[id] = { resolve: resolve, reject: reject };
+            window.AndroidBridge.postMessage(JSON.stringify(Object.assign({ t: type, id: id }, payload || {})));
+            setTimeout(() => {
+                if (window.__bridgeWaiters[id]) {
+                    delete window.__bridgeWaiters[id];
+                    reject(new Error('bridge timeout'));
+                }
+            }, 8000);
+        });
+    }
+
+    function bridgeSaveFile(name, base64) {
+        if (window.AndroidBridge && typeof window.AndroidBridge.saveFile === 'function') {
+            window.AndroidBridge.saveFile(name, base64);
+            return true;
+        }
+        if (bridgeAvailable()) {
+            window.AndroidBridge.postMessage(JSON.stringify({ t: 'save', name: name, data: base64 }));
+            return true;
+        }
+        return false;
+    }
+
+    // Native save feedback (success path + real error surfaced from Kotlin/Dart)
+    window.addEventListener('salistSave', function (e) {
+        const d = e.detail || {};
+        if (d.ok) toast('Saved: ' + (d.path || 'file'), 'success');
+        else toast('Save failed: ' + (d.err || 'unknown'), 'error');
+    });
+
     async function safeCopy(text) {
+        // Native clipboard first (WebView blocks navigator.clipboard)
+        if (bridgeAvailable()) {
+            try { await bridgeCall('clipboardWrite', { text: text }); return true; } catch (e) { }
+        }
         try {
             if (navigator.clipboard && navigator.clipboard.writeText) {
                 await navigator.clipboard.writeText(text);
@@ -474,7 +171,15 @@
         return ok;
     }
 
+    // On the Android shell there is no clipboard image write: save instead.
     async function safeCopyImg(src) {
+        if (bridgeAvailable()) {
+            try {
+                const b64 = await toBase64(src);
+                bridgeSaveFile('salist_image_' + Date.now() + '.png', b64);
+                return 'saved';
+            } catch (e) { }
+        }
         try {
             if (!isTg && navigator.clipboard && window.ClipboardItem) {
                 const r = await fetch(src);
@@ -487,6 +192,13 @@
     }
 
     async function safePaste() {
+        // Native clipboard first
+        if (bridgeAvailable()) {
+            try {
+                const t2 = await bridgeCall('clipboardRead', {});
+                if (t2) return { type: 'text', data: t2 };
+            } catch (e) { }
+        }
         try {
             if (!isTg && navigator.clipboard && navigator.clipboard.readText) {
                 const t2 = await navigator.clipboard.readText();
@@ -539,6 +251,18 @@
     }
 
     function safeDl(blobOrUrl, filename) {
+        // Android native shell: window.AndroidBridge.saveFile(name, base64)
+        if (window.AndroidBridge && typeof window.AndroidBridge.saveFile === 'function') {
+            toBase64(blobOrUrl).then(b64 => window.AndroidBridge.saveFile(filename, b64));
+            return;
+        }
+        // Flutter shell: JavaScriptChannel named AndroidBridge (postMessage + JSON)
+        if (window.AndroidBridge && typeof window.AndroidBridge.postMessage === 'function') {
+            toBase64(blobOrUrl).then(b64 => window.AndroidBridge.postMessage(
+                JSON.stringify({ t: 'save', name: filename, data: b64 })
+            ));
+            return;
+        }
         let url = typeof blobOrUrl === 'string' ? blobOrUrl : URL.createObjectURL(blobOrUrl);
         const a = document.createElement('a');
         a.href = url;
@@ -550,6 +274,23 @@
             document.body.removeChild(a);
             if (typeof blobOrUrl !== 'string') URL.revokeObjectURL(url);
         }, 3000);
+    }
+
+    // Blob or data URL → base64 (without blowing memory on big files)
+    function toBase64(blobOrUrl) {
+        return new Promise((resolve, reject) => {
+            const done = r => {
+                const fr = new FileReader();
+                fr.onload = () => resolve(String(fr.result).split(',')[1] || '');
+                fr.onerror = () => reject(fr.error);
+                fr.readAsDataURL(r);
+            };
+            if (typeof blobOrUrl === 'string') {
+                fetch(blobOrUrl).then(r => r.blob()).then(done).catch(reject);
+            } else {
+                done(blobOrUrl);
+            }
+        });
     }
 
     // --- TOAST NOTIFICATIONS ---
@@ -831,18 +572,9 @@
         if ($('passLengthVal')) $('passLengthVal').textContent = val;
     }
 
-    // --- PASSWORD GENERATOR & ENTROPY ---
+    // --- PASSWORD GENERATOR & ENTROPY (Delegated to SalistCore) ---
     function calculateEntropy(pass) {
-        if (!pass) return { bits: 0, pct: 0 };
-        let pool = 0;
-        if (/[a-z]/.test(pass)) pool += 26;
-        if (/[A-Z]/.test(pass)) pool += 26;
-        if (/[0-9]/.test(pass)) pool += 10;
-        if (/[^a-zA-Z0-9]/.test(pass)) pool += 33;
-        if (pool === 0) pool = 1;
-        const bits = Math.floor(pass.length * (Math.log(pool) / Math.log(2)));
-        const pct = Math.min(Math.floor((bits / 128) * 100), 100);
-        return { bits, pct };
+        return C.calculateEntropy(pass);
     }
 
     function isSwitchChecked(id) {
@@ -856,22 +588,16 @@
         const len = parseInt(slider.value, 10);
         updateSliderProgress(slider);
 
-        let charset = "";
-        if (isSwitchChecked('optUpper')) charset += "ABCDEFGHJKLMNPQRSTUVWXYZ";
-        if (isSwitchChecked('optLower')) charset += "abcdefghjkmnpqrstuvwxyz";
-        if (isSwitchChecked('optNumbers')) charset += "23456789";
-        if (isSwitchChecked('optSymbols')) charset += "!@#$%^&*()_+-=[]{}|;:,.<>?";
-        if (!charset) charset = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789!@#$%^&*";
+        const res = C.generatePassword({
+            length: len,
+            upper: isSwitchChecked('optUpper'),
+            lower: isSwitchChecked('optLower'),
+            numbers: isSwitchChecked('optNumbers'),
+            symbols: isSwitchChecked('optSymbols')
+        });
 
-        const values = new Uint32Array(len);
-        crypto.getRandomValues(values);
-        let pass = "";
-        for (let i = 0; i < len; i++) {
-            pass += charset[values[i] % charset.length];
-        }
-
-        if ($('genPassOutput')) $('genPassOutput').value = pass;
-        const ent = calculateEntropy(pass);
+        if ($('genPassOutput')) $('genPassOutput').value = res.password;
+        const ent = res.entropy;
         if ($('entropyBadge')) $('entropyBadge').textContent = ent.bits + " bits";
         if ($('entropyFill')) {
             $('entropyFill').style.width = ent.pct + "%";
@@ -879,17 +605,12 @@
         }
     }
 
-    // --- HASH & CHECKSUM SUITE ---
+    // --- HASH & CHECKSUM SUITE (Delegated to SalistCore) ---
     async function updateHashes(textOrBuffer) {
         try {
-            let dataBytes;
-            if (typeof textOrBuffer === 'string') {
-                dataBytes = new TextEncoder().encode(textOrBuffer);
-                if (typeof md5 !== 'undefined' && $('hashMd5')) $('hashMd5').textContent = md5(textOrBuffer);
-            } else {
-                dataBytes = new Uint8Array(textOrBuffer);
-                if (typeof md5 !== 'undefined' && $('hashMd5')) $('hashMd5').textContent = md5(dataBytes);
-            }
+            const dataBytes = typeof textOrBuffer === 'string'
+                ? C.utf8Encode(textOrBuffer)
+                : new Uint8Array(textOrBuffer);
 
             if (dataBytes.length === 0) {
                 if ($('hashMd5')) $('hashMd5').textContent = '-';
@@ -899,14 +620,11 @@
                 return;
             }
 
-            const sha1Buf = await crypto.subtle.digest("SHA-1", dataBytes);
-            if ($('hashSha1')) $('hashSha1').textContent = Array.from(new Uint8Array(sha1Buf)).map(b => b.toString(16).padStart(2, '0')).join('');
-
-            const sha256Buf = await crypto.subtle.digest("SHA-256", dataBytes);
-            if ($('hashSha256')) $('hashSha256').textContent = Array.from(new Uint8Array(sha256Buf)).map(b => b.toString(16).padStart(2, '0')).join('');
-
-            const sha512Buf = await crypto.subtle.digest("SHA-512", dataBytes);
-            if ($('hashSha512')) $('hashSha512').textContent = Array.from(new Uint8Array(sha512Buf)).map(b => b.toString(16).padStart(2, '0')).join('');
+            const hashes = await C.digestAll(dataBytes);
+            if ($('hashMd5')) $('hashMd5').textContent = hashes.md5;
+            if ($('hashSha1')) $('hashSha1').textContent = hashes.sha1;
+            if ($('hashSha256')) $('hashSha256').textContent = hashes.sha256;
+            if ($('hashSha512')) $('hashSha512').textContent = hashes.sha512;
         } catch (e) { }
     }
 
@@ -1282,49 +1000,28 @@
                         if (mode === 'text') {
                             const txt = $('inputText').value;
                             if (!txt) { setButtonBusy(btn, false); return; }
-                            const plainBytes = new TextEncoder().encode(txt);
-                            const encBytes = compactEncrypt(plainBytes, keys);
-                            const encoded = u8b64(encBytes);
-                            $('outputText').value = 'S:' + encoded;
+                            const payload = await C.encryptText(txt, keys, { format: 'compact' });
+                            $('outputText').value = payload;
                             $('verifiedBadge').classList.add('show');
                             $('qrBtn').style.display = '';
-                            $('qrBtn').onclick = () => genQRInto('S:' + encoded, 'qrContainer', 'qrCode');
+                            $('qrBtn').onclick = () => genQRInto(payload, 'qrContainer', 'qrCode');
                             $('resultSection').classList.add('show');
                             toast('Encrypted successfully', 'success');
                         } else if (mode === 'files') {
                             if (!selectedFiles.length) { toast('No files selected', 'error'); setButtonBusy(btn, false); return; }
-                            let filePayload;
-                            let outName = "encrypted_archive.salist";
-
-                            if (selectedFiles.length === 1 && !selectedFiles[0].name.endsWith('.salist')) {
-                                const f = selectedFiles[0];
+                            const fileEntries = [];
+                            for (const f of selectedFiles) {
                                 const buf = await readFileAsArrayBuffer(f);
-                                const fileBytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
-                                const meta = JSON.stringify({ name: f.name, type: f.type, size: f.size });
-                                const metaBytes = new TextEncoder().encode(meta);
-                                const combined = new Uint8Array(4 + metaBytes.length + fileBytes.length);
-                                new DataView(combined.buffer, combined.byteOffset, combined.byteLength).setUint32(0, metaBytes.length, true);
-                                combined.set(metaBytes, 4);
-                                combined.set(fileBytes, 4 + metaBytes.length);
-                                filePayload = combined;
-                                outName = f.name + ".salist";
-                            } else {
-                                const zipEntries = {};
-                                for (const f of selectedFiles) {
-                                    const buf = await readFileAsArrayBuffer(f);
-                                    zipEntries[f.name] = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
-                                }
-                                const zipBytes = SalistZip.zipSync(zipEntries);
-                                const meta = JSON.stringify({ name: "archive.zip", type: "application/zip", isZip: true });
-                                const metaBytes = new TextEncoder().encode(meta);
-                                const combined = new Uint8Array(4 + metaBytes.length + zipBytes.length);
-                                new DataView(combined.buffer, combined.byteOffset, combined.byteLength).setUint32(0, metaBytes.length, true);
-                                combined.set(metaBytes, 4);
-                                combined.set(zipBytes, 4 + metaBytes.length);
-                                filePayload = combined;
+                                fileEntries.push({
+                                    name: f.name,
+                                    type: f.type,
+                                    size: f.size,
+                                    data: buf instanceof Uint8Array ? buf : new Uint8Array(buf)
+                                });
                             }
-
-                            const encBytes = await multiLayerV4Encrypt(filePayload, keys);
+                            const res = await C.encryptFiles(fileEntries, keys);
+                            const encBytes = res.container;
+                            const outName = res.outName;
                             encryptedFileBlob = new Blob([encBytes], { type: "application/octet-stream" });
                             decryptedFileName = outName;
                             $('outputText').value = `[ENCRYPTED CONTAINER: ${outName} (${(encBytes.length / 1024).toFixed(1)} KB)]\nAuthenticated Container Ready.`;
@@ -1391,74 +1088,25 @@
                 setTimeout(async () => {
                     try {
                         if (mode === 'text') {
-                            let enc = $('inputText').value.trim();
+                            const enc = $('inputText').value.trim();
                             if (!enc) { setButtonBusy(btn, false); return; }
-
-                            if (enc.startsWith('S:')) {
-                                enc = enc.substring(2);
-                                const raw = b64u8(enc);
-                                const res = compactDecrypt(raw, keys);
-                                $('outputText').value = new TextDecoder().decode(res.data);
-                                if (res.verified) $('verifiedBadge').classList.add('show');
-                                $('resultSection').classList.add('show');
-                                toast('Decrypted successfully', 'success');
-                            } else if (enc.startsWith(MARKER_V4 + ':')) {
-                                enc = enc.substring(MARKER_V4.length + 1);
-                                const data = b64u8(enc);
-                                const dec = await multiLayerV4Decrypt(data, keys);
-                                $('outputText').value = new TextDecoder().decode(dec);
-                                $('verifiedBadge').classList.add('show');
-                                $('resultSection').classList.add('show');
-                                toast('Decrypted successfully', 'success');
-                            } else if (enc.startsWith(MARKER + ':')) {
-                                enc = enc.substring(MARKER.length + 1);
-                                const data = b64u8(enc);
-                                const dec = mDecLegacy(data, keys);
-                                $('outputText').value = new TextDecoder().decode(dec);
-                                $('verifiedBadge').classList.add('show');
-                                $('resultSection').classList.add('show');
-                                toast('Decrypted successfully', 'success');
-                            } else {
-                                try {
-                                    const raw = b64u8(enc);
-                                    const res = compactDecrypt(raw, keys);
-                                    $('outputText').value = new TextDecoder().decode(res.data);
-                                    if (res.verified) $('verifiedBadge').classList.add('show');
-                                    $('resultSection').classList.add('show');
-                                    toast('Decrypted successfully', 'success');
-                                } catch (e1) {
-                                    try {
-                                        const data = b64u8(enc);
-                                        const dec = await multiLayerV4Decrypt(data, keys);
-                                        $('outputText').value = new TextDecoder().decode(dec);
-                                        $('verifiedBadge').classList.add('show');
-                                        $('resultSection').classList.add('show');
-                                        toast('Decrypted successfully', 'success');
-                                    } catch (e2) {
-                                        const data = b64u8(enc);
-                                        const dec = mDecLegacy(data, keys);
-                                        $('outputText').value = new TextDecoder().decode(dec);
-                                        $('resultSection').classList.add('show');
-                                        showWarning('textWarning');
-                                    }
-                                }
-                            }
+                            const res = await C.decryptText(enc, keys);
+                            $('outputText').value = res.text;
+                            if (res.verified) $('verifiedBadge').classList.add('show');
+                            $('resultSection').classList.add('show');
+                            if (res.warning) showWarning('textWarning');
+                            else toast('Decrypted successfully', 'success');
                         } else if (mode === 'files') {
                             if (!selectedFiles.length) { toast('No files selected', 'error'); setButtonBusy(btn, false); return; }
                             const file = selectedFiles[0];
                             const fileBuf = await readFileAsArrayBuffer(file);
                             const cipherBytes = fileBuf instanceof Uint8Array ? fileBuf : new Uint8Array(fileBuf);
-                            const decBytes = await multiLayerV4Decrypt(cipherBytes, keys);
+                            const dec = await C.decryptFiles(cipherBytes, keys);
 
-                            const metaLen = new DataView(decBytes.buffer, decBytes.byteOffset, decBytes.byteLength).getUint32(0, true);
-                            const metaJsonBytes = decBytes.subarray(4, 4 + metaLen);
-                            const meta = JSON.parse(new TextDecoder().decode(metaJsonBytes));
-                            const rawData = decBytes.subarray(4 + metaLen);
+                            decryptedFileName = dec.name || "decrypted_file";
+                            decryptedFileBlob = new Blob([dec.data], { type: dec.type || "application/octet-stream" });
 
-                            decryptedFileName = meta.name || "decrypted_file";
-                            decryptedFileBlob = new Blob([rawData], { type: meta.type || "application/octet-stream" });
-
-                            $('outputText').value = `[DECRYPTED FILE: ${decryptedFileName} (${(rawData.length / 1024).toFixed(1)} KB)]\nAuthentication Passed — 100% Intact Integrity.`;
+                            $('outputText').value = `[DECRYPTED FILE: ${decryptedFileName} (${(dec.data.length / 1024).toFixed(1)} KB)]\nAuthentication Passed — 100% Intact Integrity.`;
                             $('downloadBtn').style.display = '';
                             $('verifiedBadge').classList.add('show');
                             $('resultSection').classList.add('show');
@@ -1471,7 +1119,7 @@
                             cv.height = imgData.h;
                             cx.drawImage(imgData.img, 0, 0);
                             const id = cx.getImageData(0, 0, cv.width, cv.height);
-                            const wm = hasWM(id);
+                            const wm = C.hasWatermarkRGBA(id.data);
                             if (!wm) showWarning('imageWarning'); else $('verifiedBadge').classList.add('show');
                             procImg(cv, cx, keys, false);
                             const url = cv.toDataURL('image/png');
@@ -1521,7 +1169,8 @@
                     toast(ok ? 'Copied to clipboard' : 'Copy failed', ok ? 'success' : 'error');
                 } else if (img && img.classList.contains('show') && img.src) {
                     const ok = await safeCopyImg(img.src);
-                    toast(ok ? 'Image copied' : 'Long press to save', ok ? 'success' : 'info');
+                    if (ok === 'saved') toast('Saved: Download/Salist', 'success');
+                    else toast(ok ? 'Image copied' : 'Long press to save', ok ? 'success' : 'info');
                 } else toast('No content', 'error');
             });
         }
@@ -1547,7 +1196,8 @@
                 try {
                     const pngUrl = await qrSvgToPng(qrBox.querySelector('svg'));
                     const ok = await safeCopyImg(pngUrl);
-                    toast(ok ? 'QR image copied' : 'Long press to save', ok ? 'success' : 'info');
+                    if (ok === 'saved') toast('Saved: Download/Salist', 'success');
+                    else toast(ok ? 'QR image copied' : 'Long press to save', ok ? 'success' : 'info');
                 } catch (e) {
                     toast('Could not copy QR image', 'error');
                 }
