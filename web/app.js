@@ -1,5 +1,5 @@
 /**
- * SALIST ENCRYPT — CORE APPLICATION CONTROLLER
+ * senc — CORE APPLICATION CONTROLLER
  * Monochromatic Minimalist Apple Architecture (Zero Blur, Crisp Solid Panels)
  * Preserves 100% Cryptographic Compatibility & Offline Static Operations
  */
@@ -24,9 +24,9 @@
     let decryptedFileBlob = null;
     let decryptedFileName = "decrypted_file";
 
-    const C = window.SalistCore;
+    const C = window.Senc;
     if (!C) {
-        throw new Error("SalistCore (salist_core.js) must be loaded before app.js");
+        throw new Error("Senc (senc/javascript/senc.js) must be loaded before app.js");
     }
 
     const MARKER = C.MARKER;
@@ -60,7 +60,7 @@
         });
     }
 
-    // --- CRYPTOGRAPHY DELEGATED TO SalistCore ---
+    // --- CRYPTOGRAPHY DELEGATED TO Senc ---
     const u8b64 = C.u8b64;
     const b64u8 = C.b64u8;
     const genKey = C.generateKey;
@@ -141,11 +141,13 @@
     }
 
     // Native save feedback (success path + real error surfaced from Kotlin/Dart)
-    window.addEventListener('salistSave', function (e) {
+    function onSaveEvent(e) {
         const d = e.detail || {};
         if (d.ok) toast('Saved: ' + (d.path || 'file'), 'success');
         else toast('Save failed: ' + (d.err || 'unknown'), 'error');
-    });
+    }
+    window.addEventListener('sencSave', onSaveEvent);
+    window.addEventListener('salistSave', onSaveEvent);
 
     async function safeCopy(text) {
         // Native clipboard first (WebView blocks navigator.clipboard)
@@ -176,7 +178,7 @@
         if (bridgeAvailable()) {
             try {
                 const b64 = await toBase64(src);
-                bridgeSaveFile('salist_image_' + Date.now() + '.png', b64);
+                bridgeSaveFile('senc_image_' + Date.now() + '.png', b64);
                 return 'saved';
             } catch (e) { }
         }
@@ -572,7 +574,7 @@
         if ($('passLengthVal')) $('passLengthVal').textContent = val;
     }
 
-    // --- PASSWORD GENERATOR & ENTROPY (Delegated to SalistCore) ---
+    // --- PASSWORD GENERATOR & ENTROPY (Delegated to Senc) ---
     function calculateEntropy(pass) {
         return C.calculateEntropy(pass);
     }
@@ -605,7 +607,7 @@
         }
     }
 
-    // --- HASH & CHECKSUM SUITE (Delegated to SalistCore) ---
+    // --- HASH & CHECKSUM SUITE (Delegated to Senc) ---
     async function updateHashes(textOrBuffer) {
         try {
             const dataBytes = typeof textOrBuffer === 'string'
@@ -648,13 +650,13 @@
             btn.textContent = "Decrypt";
             btn.onclick = () => { switchTab('text'); $('decryptBtn').click(); };
             banner.classList.add('show');
-        } else if (trimmed.startsWith(MARKER_V4 + ':')) {
+        } else if (trimmed.startsWith(MARKER_V4 + ':') || trimmed.startsWith('SALISTv4:')) {
             badge.textContent = "AES-256-GCM";
             text.textContent = "Cascaded Authenticated Payload";
             btn.textContent = "Decrypt";
             btn.onclick = () => { switchTab('text'); $('decryptBtn').click(); };
             banner.classList.add('show');
-        } else if (trimmed.startsWith(MARKER + ':')) {
+        } else if (trimmed.startsWith(MARKER + ':') || trimmed.startsWith('SALIST:')) {
             badge.textContent = "LEGACY CIPHER";
             text.textContent = "Encrypted Stream Payload";
             btn.textContent = "Decrypt Legacy";
@@ -814,7 +816,7 @@
                     reader.onload = async ev => {
                         const qr = await scanQR(ev.target.result);
                         if (qr) {
-                            $('inputText').value = qr.replace(/^(SALISTv4|SALIST):/, '');
+                            $('inputText').value = qr.replace(/^(SENCv4|SENC|SALISTv4|SALIST):/, '');
                             checkSmartDetection(qr);
                             toast('QR code scanned', 'success');
                         } else toast('Invalid QR code', 'error');
@@ -1169,7 +1171,7 @@
                     toast(ok ? 'Copied to clipboard' : 'Copy failed', ok ? 'success' : 'error');
                 } else if (img && img.classList.contains('show') && img.src) {
                     const ok = await safeCopyImg(img.src);
-                    if (ok === 'saved') toast('Saved: Download/Salist', 'success');
+                    if (ok === 'saved') toast('Saved: Download/senc', 'success');
                     else toast(ok ? 'Image copied' : 'Long press to save', ok ? 'success' : 'info');
                 } else toast('No content', 'error');
             });
@@ -1179,7 +1181,7 @@
             $('downloadBtn').addEventListener('click', () => {
                 const img = $('resultImage');
                 if (img && img.src && img.classList.contains('show')) {
-                    safeDl(img.src, mode === 'stego' ? 'salist_hidden.png' : 'salist_encrypted.png');
+                    safeDl(img.src, mode === 'stego' ? 'senc_hidden.png' : 'senc_encrypted.png');
                 } else if (encryptedFileBlob) {
                     safeDl(encryptedFileBlob, decryptedFileName);
                 } else if (decryptedFileBlob) {
@@ -1196,7 +1198,7 @@
                 try {
                     const pngUrl = await qrSvgToPng(qrBox.querySelector('svg'));
                     const ok = await safeCopyImg(pngUrl);
-                    if (ok === 'saved') toast('Saved: Download/Salist', 'success');
+                    if (ok === 'saved') toast('Saved: Download/senc', 'success');
                     else toast(ok ? 'QR image copied' : 'Long press to save', ok ? 'success' : 'info');
                 } catch (e) {
                     toast('Could not copy QR image', 'error');
@@ -1210,7 +1212,7 @@
                 if (!qrBox || !qrBox.querySelector('svg')) { toast('No QR code generated yet', 'error'); return; }
                 try {
                     const pngUrl = await qrSvgToPng(qrBox.querySelector('svg'));
-                    safeDl(pngUrl, 'salist_qr.png');
+                    safeDl(pngUrl, 'senc_qr.png');
                     toast('QR code downloaded', 'success');
                 } catch (e) {
                     toast('Could not download QR', 'error');

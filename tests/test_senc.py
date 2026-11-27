@@ -10,10 +10,12 @@ import unittest
 import zipfile
 import zlib
 
-import salist_core as S
+import sys
+ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT_DIR, "senc", "python"))
+import senc as S
 
-ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
-JS_CORE = os.path.join(ROOT_DIR, "salist_core.js")
+JS_CORE = os.path.join(ROOT_DIR, "senc", "javascript", "senc.js")
 
 
 def js_rpc(op: str, params: dict):
@@ -122,7 +124,7 @@ class TestSalistCorePython(unittest.TestCase):
         keys = ["file-k1", "file-k2"]
         raw = os.urandom(8192)
         enc1 = S.encrypt_files([{"name": "گزارش.bin", "data": raw}], keys, iterations=1000)
-        self.assertEqual(enc1["outName"], "گزارش.bin.salist")
+        self.assertEqual(enc1["outName"], "گزارش.bin.senc")
         dec1 = S.decrypt_files(enc1["container"], keys, iterations=1000)
         self.assertFalse(dec1["isZip"])
         self.assertEqual(dec1["name"], "گزارش.bin")
@@ -135,7 +137,7 @@ class TestSalistCorePython(unittest.TestCase):
             {"name": "ب.bin", "data": os.urandom(2048)},
         ]
         enc_zip = S.encrypt_files(files, keys, iterations=1000)
-        self.assertEqual(enc_zip["outName"], "encrypted_archive.salist")
+        self.assertEqual(enc_zip["outName"], "encrypted_archive.senc")
         dec_zip = S.decrypt_files(enc_zip["container"], keys, iterations=1000)
         self.assertTrue(dec_zip["isZip"])
         self.assertEqual(dec_zip["entries"]["a.txt"], b"alpha")
@@ -146,7 +148,7 @@ class TestSalistCorePython(unittest.TestCase):
         zbuf = io.BytesIO()
         with zipfile.ZipFile(zbuf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
             zf.writestr("compressed.txt", b"hello " * 200)
-        unzipped = S.SalistZip.unzip_sync(zbuf.getvalue())
+        unzipped = S.SencZip.unzip_sync(zbuf.getvalue())
         self.assertEqual(unzipped["compressed.txt"], b"hello " * 200)
 
     def test_image_and_png_codec_and_stego(self):

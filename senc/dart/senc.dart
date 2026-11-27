@@ -1,44 +1,21 @@
-/// SALIST ENCRYPT — COMPLETE FLUTTER & DART CRYPTOGRAPHIC LIBRARY (salist_core.dart)
-/// =================================================================================
-/// 100% byte-for-byte compatible with salist_core.js and salist_core.py.
-/// Zero external pub dependencies & zero platform-specific imports (no dart:io, no dart:ui),
-/// so it works seamlessly across ALL 6 Flutter platforms:
-/// Android, iOS, Web, Windows, macOS, Linux — and inside Isolate.run / compute().
-///
-/// Features:
-///   - Text Encryption     : Compact ('S:...'), V4 AES-256-GCM ('SALISTv4:...'),
-///                           JS Fallback ('SALISTjs'), Legacy ('SALIST:...'),
-///                           auto-format detection & prefixless trial decryption
-///   - File & Zip Archive  : SalistZip (CRC32 + ZIP Store/Deflate), single-file &
-///                           multi-file V4 cascaded containers
-///   - Image Scrambling    : Raw RGBA & PNG cipher + SALIST2025 watermark
-///                           (includes pure-Dart PNG encoder/decoder)
-///   - Steganography       : Block-contrast ('SLST' + CRC16) & LSB ('SL...ED')
-///                           on raw RGBA and PNG images
-///   - Security Tools      : Key generator, unbiased password generator, entropy,
-///                           MD5, SHA-1, SHA-256, SHA-512, HMAC-SHA256, PBKDF2-HMAC-SHA256
-library salist_core;
+library senc;
 
 import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
 
-// =============================================================================
-// TYPED RESULT & INPUT MODELS
-// =============================================================================
-
-class SalistCompactResult {
+class SencCompactResult {
   final Uint8List data;
   final bool verified;
-  const SalistCompactResult({required this.data, required this.verified});
+  const SencCompactResult({required this.data, required this.verified});
 }
 
-class SalistFormatInfo {
+class SencFormatInfo {
   final String type;
   final String label;
   final String? description;
   final int? bits;
-  const SalistFormatInfo({
+  const SencFormatInfo({
     required this.type,
     required this.label,
     this.description,
@@ -53,12 +30,12 @@ class SalistFormatInfo {
       };
 }
 
-class SalistTextResult {
+class SencTextResult {
   final String text;
   final bool verified;
   final String format;
   final bool warning;
-  const SalistTextResult({
+  const SencTextResult({
     required this.text,
     required this.verified,
     required this.format,
@@ -73,12 +50,12 @@ class SalistTextResult {
       };
 }
 
-class SalistFileEntry {
+class SencFileEntry {
   final String name;
   final String type;
   final int? size;
   final Uint8List data;
-  const SalistFileEntry({
+  const SencFileEntry({
     required this.name,
     this.type = 'application/octet-stream',
     this.size,
@@ -86,36 +63,36 @@ class SalistFileEntry {
   });
 }
 
-class SalistPackedPayload {
+class SencPackedPayload {
   final Uint8List payload;
   final String outName;
   final Map<String, dynamic> meta;
-  const SalistPackedPayload({
+  const SencPackedPayload({
     required this.payload,
     required this.outName,
     required this.meta,
   });
 }
 
-class SalistEncryptedFiles {
+class SencEncryptedFiles {
   final Uint8List container;
   final String outName;
   final Map<String, dynamic> meta;
-  const SalistEncryptedFiles({
+  const SencEncryptedFiles({
     required this.container,
     required this.outName,
     required this.meta,
   });
 }
 
-class SalistDecryptedFiles {
+class SencDecryptedFiles {
   final String name;
   final String type;
   final bool isZip;
   final Map<String, dynamic> meta;
   final Uint8List data;
   final Map<String, Uint8List>? entries;
-  const SalistDecryptedFiles({
+  const SencDecryptedFiles({
     required this.name,
     required this.type,
     required this.isZip,
@@ -125,46 +102,46 @@ class SalistDecryptedFiles {
   });
 }
 
-class SalistPngImage {
+class SencPngImage {
   final int width;
   final int height;
   final Uint8List rgba;
-  const SalistPngImage({
+  const SencPngImage({
     required this.width,
     required this.height,
     required this.rgba,
   });
 }
 
-class SalistImageDecryptResult {
+class SencImageDecryptResult {
   final Uint8List data;
   final bool watermarked;
   final bool verified;
-  const SalistImageDecryptResult({
+  const SencImageDecryptResult({
     required this.data,
     required this.watermarked,
     required this.verified,
   });
 }
 
-class SalistPngEncryptResult {
+class SencPngEncryptResult {
   final Uint8List png;
   final int width;
   final int height;
-  const SalistPngEncryptResult({
+  const SencPngEncryptResult({
     required this.png,
     required this.width,
     required this.height,
   });
 }
 
-class SalistPngDecryptResult {
+class SencPngDecryptResult {
   final Uint8List png;
   final int width;
   final int height;
   final bool watermarked;
   final bool verified;
-  const SalistPngDecryptResult({
+  const SencPngDecryptResult({
     required this.png,
     required this.width,
     required this.height,
@@ -173,12 +150,12 @@ class SalistPngDecryptResult {
   });
 }
 
-class SalistStegoCapacity {
+class SencStegoCapacity {
   final int maxChars;
   final int maxBlockBits;
   final int maxBlockBytes;
   final int maxLsbBytes;
-  const SalistStegoCapacity({
+  const SencStegoCapacity({
     required this.maxChars,
     required this.maxBlockBits,
     required this.maxBlockBytes,
@@ -193,18 +170,18 @@ class SalistStegoCapacity {
       };
 }
 
-class SalistStegoEmbedResult {
+class SencStegoEmbedResult {
   final Uint8List data;
   final String method;
-  const SalistStegoEmbedResult({required this.data, required this.method});
+  const SencStegoEmbedResult({required this.data, required this.method});
 }
 
-class SalistStegoPngEmbedResult {
+class SencStegoPngEmbedResult {
   final Uint8List png;
   final int width;
   final int height;
   final String method;
-  const SalistStegoPngEmbedResult({
+  const SencStegoPngEmbedResult({
     required this.png,
     required this.width,
     required this.height,
@@ -212,12 +189,12 @@ class SalistStegoPngEmbedResult {
   });
 }
 
-class SalistStegoExtractResult {
+class SencStegoExtractResult {
   final bool found;
   final String? text;
   final bool verified;
   final String? method;
-  const SalistStegoExtractResult({
+  const SencStegoExtractResult({
     required this.found,
     required this.text,
     required this.verified,
@@ -232,18 +209,18 @@ class SalistStegoExtractResult {
       };
 }
 
-class SalistEntropyResult {
+class SencEntropyResult {
   final int bits;
   final int pct;
-  const SalistEntropyResult({required this.bits, required this.pct});
+  const SencEntropyResult({required this.bits, required this.pct});
 
   Map<String, int> toJson() => {'bits': bits, 'pct': pct};
 }
 
-class SalistPasswordResult {
+class SencPasswordResult {
   final String password;
-  final SalistEntropyResult entropy;
-  const SalistPasswordResult({required this.password, required this.entropy});
+  final SencEntropyResult entropy;
+  const SencPasswordResult({required this.password, required this.entropy});
 
   Map<String, dynamic> toJson() => {
         'password': password,
@@ -251,16 +228,11 @@ class SalistPasswordResult {
       };
 }
 
-// =============================================================================
-// STREAM CIPHER (SC)
-// =============================================================================
-
-/// Salist BigInt-keyed RC4-like Stream Cipher (matches JS SC class).
-class SalistStreamCipher {
+class SencStreamCipher {
   final BigInt k;
   late final List<int> _s;
 
-  SalistStreamCipher(this.k) {
+  SencStreamCipher(this.k) {
     _s = _init();
   }
 
@@ -304,17 +276,13 @@ class SalistStreamCipher {
     return out;
   }
 
-  Uint8List encString(String text) => enc(SalistCore.utf8Encode(text));
+  Uint8List encString(String text) => enc(Senc.utf8Encode(text));
 
   Uint8List dec(Uint8List data) => enc(data);
 }
 
-// =============================================================================
-// ZIP ARCHIVE ENGINE (SalistZip)
-// =============================================================================
-
-class SalistZip {
-  static int crc32(Uint8List buf) => SalistCore.crc32(buf);
+class SencZip {
+  static int crc32(Uint8List buf) => Senc.crc32(buf);
 
   static Uint8List zipSync(Map<String, Uint8List> files) {
     final entries = <({
@@ -326,13 +294,13 @@ class SalistZip {
     })>[];
 
     for (final e in files.entries) {
-      final nameBytes = SalistCore.utf8Encode(e.key);
+      final nameBytes = Senc.utf8Encode(e.key);
       final data = e.value;
       entries.add((
         name: e.key,
         nameBytes: nameBytes,
         data: data,
-        crc: SalistCore.crc32(data),
+        crc: Senc.crc32(data),
         size: data.length,
       ));
     }
@@ -426,7 +394,7 @@ class SalistZip {
       final compSize = view.getUint32(p + 18, Endian.little);
       final nameLen = view.getUint16(p + 26, Endian.little);
       final extraLen = view.getUint16(p + 28, Endian.little);
-      final name = SalistCore.utf8Decode(buf.sublist(p + 30, p + 30 + nameLen));
+      final name = Senc.utf8Decode(buf.sublist(p + 30, p + 30 + nameLen));
       final dataStart = p + 30 + nameLen + extraLen;
       if (dataStart + compSize > buf.length) {
         throw FormatException('Truncated ZIP entry: $name');
@@ -435,7 +403,7 @@ class SalistZip {
       if (compMethod == 0) {
         files[name] = Uint8List.fromList(rawSlice);
       } else if (compMethod == 8) {
-        files[name] = SalistCore._inflateRaw(rawSlice);
+        files[name] = Senc._inflateRaw(rawSlice);
       } else {
         throw UnsupportedError('Unsupported ZIP compression method: $compMethod');
       }
@@ -445,25 +413,24 @@ class SalistZip {
   }
 }
 
-// =============================================================================
-// MAIN SALIST CORE CLASS
-// =============================================================================
-
-class SalistCore {
-  static const String version = '4.12.4-dart.1';
-  static const String marker = 'SALIST';
-  static const String markerV4 = 'SALISTv4';
-  static const String markerJs = 'SALISTjs';
+class Senc {
+  static const String version = '4.12.4-senc-dart.1';
+  static const String marker = 'SENC';
+  static const String legacyMarker = 'SALIST';
+  static const String markerV4 = 'SENCv4';
+  static const String containerMagicV4 = 'SENCv4.0';
+  static const String legacyMagicV4 = 'SALISTv4';
+  static const String markerJs = 'SENCjs.0';
+  static const String legacyMagicJs = 'SALISTjs';
   static const int pbkdf2Iterations = 250000;
   static final Uint8List watermarkBytes = Uint8List.fromList(
+    const [83, 69, 78, 67, 95, 50, 48, 50, 53, 33],
+  );
+  static final Uint8List legacyWatermarkBytes = Uint8List.fromList(
     const [83, 65, 76, 73, 83, 84, 50, 48, 50, 53],
   );
 
   static final Random _secureRng = Random.secure();
-
-  // ---------------------------------------------------------------------------
-  // 1. BYTE & ENCODING UTILITIES
-  // ---------------------------------------------------------------------------
 
   static Uint8List randomBytes(int length) {
     final out = Uint8List(length);
@@ -544,10 +511,6 @@ class SalistCore {
     }
     return list;
   }
-
-  // ---------------------------------------------------------------------------
-  // 2. CRC32, MD5, SHA-1, SHA-256, SHA-512, HMAC-SHA256 & PBKDF2-HMAC-SHA256
-  // ---------------------------------------------------------------------------
 
   static final Uint32List _crcTable = _buildCrcTable();
 
@@ -1038,10 +1001,6 @@ class SalistCore {
     return Uint8List.sublistView(out, 0, dkLen);
   }
 
-  // ---------------------------------------------------------------------------
-  // 3. PURE-DART AES-256-GCM (FIPS 197 + NIST SP 800-38D)
-  // ---------------------------------------------------------------------------
-
   static const List<int> _aesSbox = [
     0x63, 0x7c, 0x77, 0x7b, 0xf2, 0x6b, 0x6f, 0xc5, 0x30, 0x01, 0x67, 0x2b, 0xfe, 0xd7, 0xab, 0x76,
     0xca, 0x82, 0xc9, 0x7d, 0xfa, 0x59, 0x47, 0xf0, 0xad, 0xd4, 0xa2, 0xaf, 0x9c, 0xa4, 0x72, 0xc0,
@@ -1250,10 +1209,6 @@ class SalistCore {
     return _gcmGctr(rk, icb, ct);
   }
 
-  // ---------------------------------------------------------------------------
-  // 4. COMPACT, LEGACY & V4 AEAD CIPHERS
-  // ---------------------------------------------------------------------------
-
   static BigInt deriveCompactKeyBig(String keyStr) {
     var keyBig = BigInt.zero;
     for (var i = 0; i < keyStr.length; i++) {
@@ -1266,7 +1221,7 @@ class SalistCore {
     final keyList = normalizeKeys(keys);
     var data = plainBytes;
     for (final k in keyList) {
-      data = SalistStreamCipher(deriveCompactKeyBig(k)).enc(data);
+      data = SencStreamCipher(deriveCompactKeyBig(k)).enc(data);
     }
     final crc = crc32(plainBytes) & 0xFFFF;
     final res = Uint8List(data.length + 2);
@@ -1276,7 +1231,7 @@ class SalistCore {
     return res;
   }
 
-  static SalistCompactResult compactDecrypt(Uint8List cipherWithCrc, List<String> keys) {
+  static SencCompactResult compactDecrypt(Uint8List cipherWithCrc, List<String> keys) {
     if (cipherWithCrc.length < 2) {
       throw const FormatException('Compact ciphertext too short');
     }
@@ -1287,17 +1242,17 @@ class SalistCore {
 
     var data = cipherBytes;
     for (var i = keyList.length - 1; i >= 0; i--) {
-      data = SalistStreamCipher(deriveCompactKeyBig(keyList[i])).dec(data);
+      data = SencStreamCipher(deriveCompactKeyBig(keyList[i])).dec(data);
     }
     final calcCrc = crc32(data) & 0xFFFF;
-    return SalistCompactResult(data: data, verified: calcCrc == expectedCrc);
+    return SencCompactResult(data: data, verified: calcCrc == expectedCrc);
   }
 
   static Uint8List mEncLegacy(Uint8List data, List<String> keys) {
     final keyList = normalizeKeys(keys);
     var r = data;
     for (final k in keyList) {
-      r = SalistStreamCipher(BigInt.parse(k)).enc(r);
+      r = SencStreamCipher(BigInt.parse(k)).enc(r);
     }
     return r;
   }
@@ -1306,7 +1261,7 @@ class SalistCore {
     final keyList = normalizeKeys(keys);
     var r = data;
     for (var i = keyList.length - 1; i >= 0; i--) {
-      r = SalistStreamCipher(BigInt.parse(keyList[i])).dec(r);
+      r = SencStreamCipher(BigInt.parse(keyList[i])).dec(r);
     }
     return r;
   }
@@ -1320,7 +1275,7 @@ class SalistCore {
     final iv = randomBytes(12);
     final key32 = pbkdf2Sha256(utf8Encode(password), salt, iterations: iterations, dkLen: 32);
     final cipherBytes = aes256GcmEncryptPure(plainBytes, key32, iv);
-    return concatBytes([utf8Encode(markerV4), salt, iv, cipherBytes]);
+    return concatBytes([utf8Encode(containerMagicV4), salt, iv, cipherBytes]);
   }
 
   static Uint8List aesGcmDecrypt(
@@ -1331,7 +1286,8 @@ class SalistCore {
     if (containerBytes.length < 52) {
       throw const FormatException('Invalid V4 Container: too short');
     }
-    if (utf8Decode(Uint8List.sublistView(containerBytes, 0, 8)) != markerV4) {
+    final magicStr = utf8Decode(Uint8List.sublistView(containerBytes, 0, 8));
+    if (magicStr != containerMagicV4 && magicStr != legacyMagicV4) {
       throw const FormatException('Invalid V4 Container');
     }
     final salt = Uint8List.sublistView(containerBytes, 8, 24);
@@ -1372,14 +1328,14 @@ class SalistCore {
     }
     final keyList = normalizeKeys(keys);
     final magic = utf8Decode(Uint8List.sublistView(containerBytes, 0, 8));
-    if (magic == markerJs) {
+    if (magic == markerJs || magic == legacyMagicJs) {
       final res = compactDecrypt(Uint8List.sublistView(containerBytes, 8), keyList);
       if (!res.verified) {
         throw StateError('Authentication failed or incorrect key');
       }
       return res.data;
     }
-    if (magic != markerV4) {
+    if (magic != containerMagicV4 && magic != legacyMagicV4) {
       throw const FormatException('Invalid container format');
     }
     var data = containerBytes;
@@ -1389,44 +1345,40 @@ class SalistCore {
     return data;
   }
 
-  // ---------------------------------------------------------------------------
-  // 5. HIGH-LEVEL TEXT ENCRYPTION / DECRYPTION / AUTO-DETECTION
-  // ---------------------------------------------------------------------------
-
-  static SalistFormatInfo detectFormat(String str) {
+  static SencFormatInfo detectFormat(String str) {
     final trimmed = str.trim();
     if (trimmed.length < 2) {
-      return const SalistFormatInfo(type: 'unknown', label: 'UNKNOWN');
+      return const SencFormatInfo(type: 'unknown', label: 'UNKNOWN');
     }
     if (trimmed.startsWith('S:')) {
-      return const SalistFormatInfo(
+      return const SencFormatInfo(
         type: 'compact',
         label: 'COMPACT CIPHER',
         description: 'Encrypted Stream Payload',
       );
     }
-    if (trimmed.startsWith('$markerV4:')) {
-      return const SalistFormatInfo(
+    if (trimmed.startsWith('$markerV4:') || trimmed.startsWith('SALISTv4:')) {
+      return const SencFormatInfo(
         type: 'v4',
         label: 'AES-256-GCM',
         description: 'Cascaded Authenticated Payload',
       );
     }
-    if (trimmed.startsWith('$marker:')) {
-      return const SalistFormatInfo(
+    if (trimmed.startsWith('$marker:') || trimmed.startsWith('$legacyMarker:')) {
+      return const SencFormatInfo(
         type: 'legacy',
         label: 'LEGACY CIPHER',
         description: 'Encrypted Stream Payload',
       );
     }
     if (trimmed.length >= 8 && RegExp(r'^[a-fA-F0-9]{32,128}$').hasMatch(trimmed)) {
-      return SalistFormatInfo(
+      return SencFormatInfo(
         type: 'hash',
         label: 'HASH CHECKSUM',
         bits: trimmed.length * 4,
       );
     }
-    return const SalistFormatInfo(type: 'unknown', label: 'UNKNOWN');
+    return const SencFormatInfo(type: 'unknown', label: 'UNKNOWN');
   }
 
   static String encryptText(
@@ -1449,65 +1401,63 @@ class SalistCore {
     throw ArgumentError('Unknown text encryption format: $format');
   }
 
-  static SalistTextResult decryptText(
+  static SencTextResult decryptText(
     String payload,
     List<String> keys, {
     int iterations = pbkdf2Iterations,
   }) {
     final enc = payload.trim();
     if (enc.isEmpty) {
-      return const SalistTextResult(text: '', verified: false, format: 'empty', warning: false);
+      return const SencTextResult(text: '', verified: false, format: 'empty', warning: false);
     }
     if (enc.startsWith('S:')) {
       final res = compactDecrypt(b64u8(enc.substring(2)), keys);
-      return SalistTextResult(
+      return SencTextResult(
         text: utf8Decode(res.data, allowMalformed: !res.verified),
         verified: res.verified,
         format: 'compact',
         warning: !res.verified,
       );
     }
-    if (enc.startsWith('$markerV4:')) {
+    if (enc.startsWith('$markerV4:') || enc.startsWith('SALISTv4:')) {
+      final prefLen = enc.startsWith('$markerV4:') ? markerV4.length + 1 : 9;
       final dec = multiLayerV4Decrypt(
-        b64u8(enc.substring(markerV4.length + 1)),
+        b64u8(enc.substring(prefLen)),
         keys,
         iterations: iterations,
       );
-      return SalistTextResult(text: utf8Decode(dec), verified: true, format: 'v4', warning: false);
+      return SencTextResult(text: utf8Decode(dec), verified: true, format: 'v4', warning: false);
     }
-    if (enc.startsWith('$marker:')) {
-      final dec = mDecLegacy(b64u8(enc.substring(marker.length + 1)), keys);
-      return SalistTextResult(text: utf8Decode(dec, allowMalformed: true), verified: true, format: 'legacy', warning: false);
+    if (enc.startsWith('$marker:') || enc.startsWith('$legacyMarker:')) {
+      final prefLen = enc.startsWith('$marker:') ? marker.length + 1 : legacyMarker.length + 1;
+      final dec = mDecLegacy(b64u8(enc.substring(prefLen)), keys);
+      return SencTextResult(text: utf8Decode(dec, allowMalformed: true), verified: true, format: 'legacy', warning: false);
     }
 
     final raw = b64u8(enc);
     try {
       final res = compactDecrypt(raw, keys);
       if (res.verified) {
-        return SalistTextResult(text: utf8Decode(res.data), verified: true, format: 'compact', warning: false);
+        return SencTextResult(text: utf8Decode(res.data), verified: true, format: 'compact', warning: false);
       }
       try {
         final decV4 = multiLayerV4Decrypt(raw, keys, iterations: iterations);
-        return SalistTextResult(text: utf8Decode(decV4), verified: true, format: 'v4', warning: false);
+        return SencTextResult(text: utf8Decode(decV4), verified: true, format: 'v4', warning: false);
       } catch (_) {
-        return SalistTextResult(text: utf8Decode(res.data, allowMalformed: true), verified: false, format: 'compact', warning: true);
+        return SencTextResult(text: utf8Decode(res.data, allowMalformed: true), verified: false, format: 'compact', warning: true);
       }
     } catch (_) {
       try {
         final decV4 = multiLayerV4Decrypt(raw, keys, iterations: iterations);
-        return SalistTextResult(text: utf8Decode(decV4), verified: true, format: 'v4', warning: false);
+        return SencTextResult(text: utf8Decode(decV4), verified: true, format: 'v4', warning: false);
       } catch (_) {
         final decLeg = mDecLegacy(raw, keys);
-        return SalistTextResult(text: utf8Decode(decLeg, allowMalformed: true), verified: false, format: 'legacy', warning: true);
+        return SencTextResult(text: utf8Decode(decLeg, allowMalformed: true), verified: false, format: 'legacy', warning: true);
       }
     }
   }
 
-  // ---------------------------------------------------------------------------
-  // 6. FILE & ARCHIVE CONTAINERS
-  // ---------------------------------------------------------------------------
-
-  static SalistPackedPayload packFilesPayload(List<SalistFileEntry> files) {
+  static SencPackedPayload packFilesPayload(List<SencFileEntry> files) {
     if (files.isEmpty) {
       throw ArgumentError('At least one file entry is required');
     }
@@ -1515,7 +1465,7 @@ class SalistCore {
     late Map<String, dynamic> meta;
     late String outName;
 
-    if (files.length == 1 && !files[0].name.endsWith('.salist')) {
+    if (files.length == 1 && !files[0].name.endsWith('.senc') && !files[0].name.endsWith('.salist')) {
       final f = files[0];
       meta = {
         'name': f.name,
@@ -1523,15 +1473,15 @@ class SalistCore {
         'size': f.size ?? f.data.length,
       };
       payloadData = f.data;
-      outName = '${f.name}.salist';
+      outName = '${f.name}.senc';
     } else {
       final entries = <String, Uint8List>{};
       for (final f in files) {
         entries[f.name] = f.data;
       }
-      payloadData = SalistZip.zipSync(entries);
+      payloadData = SencZip.zipSync(entries);
       meta = {'name': 'archive.zip', 'type': 'application/zip', 'isZip': true};
-      outName = 'encrypted_archive.salist';
+      outName = 'encrypted_archive.senc';
     }
 
     final metaBytes = utf8Encode(jsonEncode(meta));
@@ -1539,10 +1489,10 @@ class SalistCore {
     ByteData.sublistView(combined).setUint32(0, metaBytes.length, Endian.little);
     combined.setRange(4, 4 + metaBytes.length, metaBytes);
     combined.setRange(4 + metaBytes.length, combined.length, payloadData);
-    return SalistPackedPayload(payload: combined, outName: outName, meta: meta);
+    return SencPackedPayload(payload: combined, outName: outName, meta: meta);
   }
 
-  static SalistDecryptedFiles unpackFilesPayload(Uint8List decBytes) {
+  static SencDecryptedFiles unpackFilesPayload(Uint8List decBytes) {
     if (decBytes.length < 4) {
       throw const FormatException('Invalid decrypted file payload');
     }
@@ -1553,28 +1503,28 @@ class SalistCore {
     final meta = jsonDecode(utf8Decode(Uint8List.sublistView(decBytes, 4, 4 + metaLen))) as Map<String, dynamic>;
     final rawData = Uint8List.fromList(Uint8List.sublistView(decBytes, 4 + metaLen));
     final isZip = meta['isZip'] == true;
-    return SalistDecryptedFiles(
+    return SencDecryptedFiles(
       name: (meta['name'] as String?) ?? 'decrypted_file',
       type: (meta['type'] as String?) ?? 'application/octet-stream',
       isZip: isZip,
       meta: meta,
       data: rawData,
-      entries: isZip ? SalistZip.unzipSync(rawData) : null,
+      entries: isZip ? SencZip.unzipSync(rawData) : null,
     );
   }
 
-  static SalistEncryptedFiles encryptFiles(
-    List<SalistFileEntry> files,
+  static SencEncryptedFiles encryptFiles(
+    List<SencFileEntry> files,
     List<String> keys, {
     String mode = 'v4',
     int iterations = pbkdf2Iterations,
   }) {
     final packed = packFilesPayload(files);
     final container = multiLayerV4Encrypt(packed.payload, keys, mode: mode, iterations: iterations);
-    return SalistEncryptedFiles(container: container, outName: packed.outName, meta: packed.meta);
+    return SencEncryptedFiles(container: container, outName: packed.outName, meta: packed.meta);
   }
 
-  static SalistDecryptedFiles decryptFiles(
+  static SencDecryptedFiles decryptFiles(
     Uint8List cipherBytes,
     List<String> keys, {
     int iterations = pbkdf2Iterations,
@@ -1582,10 +1532,6 @@ class SalistCore {
     final decBytes = multiLayerV4Decrypt(cipherBytes, keys, iterations: iterations);
     return unpackFilesPayload(decBytes);
   }
-
-  // ---------------------------------------------------------------------------
-  // 7. PURE-DART ZLIB INFLATE & PNG CODEC (Works on Flutter Web + Mobile + Desktop)
-  // ---------------------------------------------------------------------------
 
   static int _adler32(Uint8List data) {
     var a = 1;
@@ -1862,7 +1808,7 @@ class SalistCore {
     return pb <= pc ? b : c;
   }
 
-  static SalistPngImage decodePNG(Uint8List pngBytes) {
+  static SencPngImage decodePNG(Uint8List pngBytes) {
     const sig = [137, 80, 78, 71, 13, 10, 26, 10];
     if (pngBytes.length < 8) throw const FormatException('Invalid PNG signature');
     for (var i = 0; i < 8; i++) {
@@ -1993,12 +1939,8 @@ class SalistCore {
       throw UnsupportedError('Unsupported PNG colorType/bitDepth: $colorType/$bitDepth');
     }
 
-    return SalistPngImage(width: width, height: height, rgba: rgba);
+    return SencPngImage(width: width, height: height, rgba: rgba);
   }
-
-  // ---------------------------------------------------------------------------
-  // 8. IMAGE PIXEL SCRAMBLING & WATERMARK
-  // ---------------------------------------------------------------------------
 
   static Uint8List addWatermarkRGBA(Uint8List rgba) {
     for (var i = 0; i < watermarkBytes.length; i++) {
@@ -2013,16 +1955,18 @@ class SalistCore {
   }
 
   static bool hasWatermarkRGBA(Uint8List rgba) {
-    var m = 0;
+    var mNew = 0;
+    var mOld = 0;
     for (var i = 0; i < min(watermarkBytes.length, 10); i++) {
       var e = 0;
       for (var b = 0; b < 8; b++) {
         final p = i * 8 + b;
         if (p * 4 < rgba.length) e |= (rgba[p * 4] & 1) << b;
       }
-      if (e == watermarkBytes[i]) m++;
+      if (e == watermarkBytes[i]) mNew++;
+      if (e == legacyWatermarkBytes[i]) mOld++;
     }
-    return m >= 5;
+    return mNew >= 5 || mOld >= 5;
   }
 
   static BigInt _deriveImageKeyBig(List<String> keys) {
@@ -2042,7 +1986,7 @@ class SalistCore {
     bool inPlace = false,
   }) {
     final d = inPlace ? rgba : Uint8List.fromList(rgba);
-    final ks = SalistStreamCipher(_deriveImageKeyBig(keys)).prga(d.length);
+    final ks = SencStreamCipher(_deriveImageKeyBig(keys)).prga(d.length);
     for (var i = 0; i < d.length; i += 4) {
       d[i] ^= ks[i];
       d[i + 1] ^= ks[i + 1];
@@ -2056,30 +2000,30 @@ class SalistCore {
     return processImageRGBA(rgba, keys, encrypt: true, inPlace: inPlace);
   }
 
-  static SalistImageDecryptResult decryptImageRGBA(
+  static SencImageDecryptResult decryptImageRGBA(
     Uint8List rgba,
     List<String> keys, {
     bool inPlace = false,
   }) {
     final wm = hasWatermarkRGBA(rgba);
     final data = processImageRGBA(rgba, keys, encrypt: false, inPlace: inPlace);
-    return SalistImageDecryptResult(data: data, watermarked: wm, verified: wm);
+    return SencImageDecryptResult(data: data, watermarked: wm, verified: wm);
   }
 
-  static SalistPngEncryptResult encryptImagePNG(Uint8List pngBytes, List<String> keys) {
+  static SencPngEncryptResult encryptImagePNG(Uint8List pngBytes, List<String> keys) {
     final decoded = decodePNG(pngBytes);
     final scrambled = encryptImageRGBA(decoded.rgba, keys, inPlace: true);
-    return SalistPngEncryptResult(
+    return SencPngEncryptResult(
       png: encodePNG(scrambled, decoded.width, decoded.height),
       width: decoded.width,
       height: decoded.height,
     );
   }
 
-  static SalistPngDecryptResult decryptImagePNG(Uint8List pngBytes, List<String> keys) {
+  static SencPngDecryptResult decryptImagePNG(Uint8List pngBytes, List<String> keys) {
     final decoded = decodePNG(pngBytes);
     final res = decryptImageRGBA(decoded.rgba, keys, inPlace: true);
-    return SalistPngDecryptResult(
+    return SencPngDecryptResult(
       png: encodePNG(res.data, decoded.width, decoded.height),
       width: decoded.width,
       height: decoded.height,
@@ -2088,18 +2032,14 @@ class SalistCore {
     );
   }
 
-  // ---------------------------------------------------------------------------
-  // 9. STEGANOGRAPHY (Block-Contrast 'SLST' + LSB Fallback 'SL...ED')
-  // ---------------------------------------------------------------------------
-
-  static SalistStegoCapacity stegoCapacity(int width, int height) {
+  static SencStegoCapacity stegoCapacity(int width, int height) {
     final maxChars = (width * height * 3) ~/ 12;
     final cols = width ~/ 8;
     final rows = height ~/ 4;
     final maxBlockBits = cols * rows;
     final maxBlockBytes = max(0, (maxBlockBits ~/ 8) - 8);
     final maxLsbBytes = (width * height) ~/ 8;
-    return SalistStegoCapacity(
+    return SencStegoCapacity(
       maxChars: maxChars,
       maxBlockBits: maxBlockBits,
       maxBlockBytes: maxBlockBytes,
@@ -2107,7 +2047,7 @@ class SalistCore {
     );
   }
 
-  static SalistStegoEmbedResult stegoEmbedRGBA(
+  static SencStegoEmbedResult stegoEmbedRGBA(
     Uint8List rgba,
     int width,
     int height,
@@ -2123,7 +2063,7 @@ class SalistCore {
     final enc = compactEncrypt(utf8Encode(text), keyList);
     final crc = crc32(enc) & 0xFFFF;
     final payload = Uint8List(8 + enc.length);
-    payload[0] = 83; payload[1] = 76; payload[2] = 83; payload[3] = 84;
+    payload[0] = 83; payload[1] = 69; payload[2] = 78; payload[3] = 67;
     payload[4] = (enc.length >> 8) & 0xFF;
     payload[5] = enc.length & 0xFF;
     payload.setRange(6, 6 + enc.length, enc);
@@ -2158,7 +2098,7 @@ class SalistCore {
           idx++;
         }
       }
-      return SalistStegoEmbedResult(data: d, method: 'lsb');
+      return SencStegoEmbedResult(data: d, method: 'lsb');
     }
 
     const delta = 28;
@@ -2196,10 +2136,10 @@ class SalistCore {
         }
       }
     }
-    return SalistStegoEmbedResult(data: d, method: 'block');
+    return SencStegoEmbedResult(data: d, method: 'block');
   }
 
-  static SalistStegoExtractResult stegoExtractRGBA(
+  static SencStegoExtractResult stegoExtractRGBA(
     Uint8List rgba,
     int width,
     int height,
@@ -2242,7 +2182,7 @@ class SalistCore {
         bytes.add(b);
       }
 
-      if (bytes.length >= 8 && bytes[0] == 83 && bytes[1] == 76 && bytes[2] == 83 && bytes[3] == 84) {
+      if (bytes.length >= 8 && ((bytes[0] == 83 && bytes[1] == 69 && bytes[2] == 78 && bytes[3] == 67) || (bytes[0] == 83 && bytes[1] == 76 && bytes[2] == 83 && bytes[3] == 84))) {
         final encLen = (bytes[4] << 8) | bytes[5];
         if (encLen > 0 && bytes.length >= 8 + encLen) {
           final encBytes = Uint8List.fromList(bytes.sublist(6, 6 + encLen));
@@ -2250,7 +2190,7 @@ class SalistCore {
           if (storedCrc == (crc32(encBytes) & 0xFFFF)) {
             try {
               final res = compactDecrypt(encBytes, keyList);
-              return SalistStegoExtractResult(
+              return SencStegoExtractResult(
                 found: true,
                 text: utf8Decode(res.data, allowMalformed: !res.verified),
                 verified: res.verified,
@@ -2290,7 +2230,7 @@ class SalistCore {
         try {
           final enc = b64u8(b64Str);
           final res = compactDecrypt(enc, keyList);
-          return SalistStegoExtractResult(
+          return SencStegoExtractResult(
             found: true,
             text: utf8Decode(res.data, allowMalformed: !res.verified),
             verified: res.verified,
@@ -2299,29 +2239,29 @@ class SalistCore {
         } catch (_) {
           try {
             final enc = b64u8(b64Str);
-            return SalistStegoExtractResult(
+            return SencStegoExtractResult(
               found: true,
               text: utf8Decode(mDecLegacy(enc, keyList), allowMalformed: true),
               verified: false,
               method: 'lsb-legacy',
             );
           } catch (_) {
-            return const SalistStegoExtractResult(found: false, text: null, verified: false, method: null);
+            return const SencStegoExtractResult(found: false, text: null, verified: false, method: null);
           }
         }
       }
     }
-    return const SalistStegoExtractResult(found: false, text: null, verified: false, method: null);
+    return const SencStegoExtractResult(found: false, text: null, verified: false, method: null);
   }
 
-  static SalistStegoPngEmbedResult stegoEmbedPNG(
+  static SencStegoPngEmbedResult stegoEmbedPNG(
     Uint8List pngBytes,
     String text,
     List<String> keys,
   ) {
     final decoded = decodePNG(pngBytes);
     final res = stegoEmbedRGBA(decoded.rgba, decoded.width, decoded.height, text, keys, inPlace: true);
-    return SalistStegoPngEmbedResult(
+    return SencStegoPngEmbedResult(
       png: encodePNG(res.data, decoded.width, decoded.height),
       width: decoded.width,
       height: decoded.height,
@@ -2329,19 +2269,15 @@ class SalistCore {
     );
   }
 
-  static SalistStegoExtractResult stegoExtractPNG(Uint8List pngBytes, List<String> keys) {
+  static SencStegoExtractResult stegoExtractPNG(Uint8List pngBytes, List<String> keys) {
     final decoded = decodePNG(pngBytes);
     return stegoExtractRGBA(decoded.rgba, decoded.width, decoded.height, keys);
   }
 
-  // ---------------------------------------------------------------------------
-  // 10. SECURITY TOOLS
-  // ---------------------------------------------------------------------------
-
   static String generateKey() => '0x${bytesToHex(randomBytes(16), upper: true)}';
 
-  static SalistEntropyResult calculateEntropy(String pass) {
-    if (pass.isEmpty) return const SalistEntropyResult(bits: 0, pct: 0);
+  static SencEntropyResult calculateEntropy(String pass) {
+    if (pass.isEmpty) return const SencEntropyResult(bits: 0, pct: 0);
     var pool = 0;
     if (RegExp(r'[a-z]').hasMatch(pass)) pool += 26;
     if (RegExp(r'[A-Z]').hasMatch(pass)) pool += 26;
@@ -2350,10 +2286,10 @@ class SalistCore {
     if (pool == 0) pool = 1;
     final bits = (pass.length * (log(pool) / ln2)).floor();
     final pct = min(((bits / 128) * 100).floor(), 100);
-    return SalistEntropyResult(bits: bits, pct: pct);
+    return SencEntropyResult(bits: bits, pct: pct);
   }
 
-  static SalistPasswordResult generatePassword({
+  static SencPasswordResult generatePassword({
     int length = 24,
     bool upper = true,
     bool lower = true,
@@ -2375,6 +2311,6 @@ class SalistCore {
       pass.write(charset[_secureRng.nextInt(charset.length)]);
     }
     final pwd = pass.toString();
-    return SalistPasswordResult(password: pwd, entropy: calculateEntropy(pwd));
+    return SencPasswordResult(password: pwd, entropy: calculateEntropy(pwd));
   }
 }

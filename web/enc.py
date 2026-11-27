@@ -3,10 +3,18 @@ import os
 
 app = Flask(__name__, static_folder='.', static_url_path='')
 BASE_DIR = os.path.abspath(os.path.dirname(__file__))
+SENC_DIR = os.path.abspath(os.path.join(BASE_DIR, '..', 'senc'))
 
 @app.route('/')
 def serve_html():
     return send_from_directory(BASE_DIR, "index.html")
+
+@app.route('/senc/<path:filename>')
+def serve_senc(filename):
+    try:
+        return send_from_directory(SENC_DIR, filename)
+    except Exception:
+        abort(404)
 
 @app.route('/<path:filename>')
 def serve_static(filename):

@@ -1,33 +1,3 @@
-#!/usr/bin/env node
-/**
- * SALIST ENCRYPT — UNIVERSAL CRYPTOGRAPHIC CORE (salist_core.js)
- * ---------------------------------------------------------------------------
- * Self-contained, zero-dependency cryptographic & steganographic engine for all
- * Salist Encrypt modules:
- *   - Text Encryption     : Compact ('S:...'), V4 AES-256-GCM ('SALISTv4:...'),
- *                           JS Fallback ('SALISTjs'), Legacy ('SALIST:...')
- *   - File & Zip Archive  : SalistZip (CRC32 + ZIP Store/Unzip), metadata container,
- *                           single-file & multi-file V4 cascaded encryption
- *   - Image Scrambling    : Raw RGBA & PNG cipher + SALIST2025 watermark
- *   - Steganography       : Block-contrast ('SLST' + CRC16) & LSB ('SL...ED')
- *                           on raw RGBA and PNG buffers
- *   - Security Tools      : Key generator, password generator, entropy meter,
- *                           MD5, SHA-1, SHA-256, SHA-512, HMAC-SHA256, PBKDF2
- *
- * Universal Execution & Cross-Language Interoperability:
- *   1. Browser / WebWorker / WebView (Android/Flutter): window.SalistCore / globalThis.SalistCore
- *   2. Node.js / Bun / Deno / QuickJS / GraalJS      : require('./salist_core.js') / SalistCore.rpc(...)
- *   3. Any OS CLI                                    : node salist_core.js <command> [options]
- *   4. Any Language (Python, Go, Rust, Java, C#, PHP, Dart, Ruby, Swift, C++):
- *        - Single-shot JSON RPC : node salist_core.js --rpc '<json>'
- *        - Stdin/Stdout stream  : node salist_core.js --stdio
- *        - Local HTTP JSON API  : node salist_core.js --serve [port]
- *
- * Pure-JS fallbacks are built in for AES-256-GCM, PBKDF2-HMAC-SHA256,
- * SHA-1/256/512, MD5, Base64, UTF-8, CRC32, ZIP, and PNG so every operation
- * works identically even without WebCrypto, Node crypto, DOM Canvas, or HTTPS.
- */
-
 (function (root, factory) {
     'use strict';
     const api = factory(root);
@@ -38,8 +8,8 @@
         define([], function () { return api; });
     }
     if (root) {
-        root.SalistCore = api;
-        if (!root.SalistZip) root.SalistZip = api.SalistZip;
+        root.Senc = api;
+        if (!root.SencZip) root.SencZip = api.SencZip;
     }
     if (typeof require === 'function' && typeof module === 'object' && require.main === module) {
         api._runCli(process.argv.slice(2)).then(function (code) {
@@ -52,16 +22,17 @@
 })(typeof globalThis !== 'undefined' ? globalThis : (typeof self !== 'undefined' ? self : this), function (root) {
     'use strict';
 
-    const VERSION = '4.12.4-core.1';
-    const MARKER = 'SALIST';
-    const MARKER_V4 = 'SALISTv4';
-    const MARKER_JS = 'SALISTjs';
+    const VERSION = '4.12.4-senc.1';
+    const MARKER = 'SENC';
+    const LEGACY_MARKER = 'SALIST';
+    const MARKER_V4 = 'SENCv4';
+    const CONTAINER_MAGIC_V4 = 'SENCv4.0';
+    const LEGACY_MAGIC_V4 = 'SALISTv4';
+    const MARKER_JS = 'SENCjs.0';
+    const LEGACY_MAGIC_JS = 'SALISTjs';
     const PBKDF2_ITERATIONS = 250000;
-    const WATERMARK_BYTES = new Uint8Array([83, 65, 76, 73, 83, 84, 50, 48, 50, 53]); // "SALIST2025"
-
-    // =========================================================================
-    // 1. ENVIRONMENT DETECTION & BYTE / ENCODING UTILITIES
-    // =========================================================================
+    const WATERMARK_BYTES = new Uint8Array([83, 69, 78, 67, 95, 50, 48, 50, 53, 33]);
+    const LEGACY_WATERMARK_BYTES = new Uint8Array([83, 65, 76, 73, 83, 84, 50, 48, 50, 53]);
 
     function getNodeCrypto() {
         try {
@@ -113,7 +84,7 @@
             throw new Error('seedEntropy requires at least 16 bytes of entropy');
         }
         const nowTag = typeof Date !== 'undefined' ? Date.now() : 0;
-        // Mix with existing DRBG key (if any) + monotonic counter so reseeding never weakens state
+
         const mix = _drbgKey
             ? concatBytes(_drbgKey, bytes, utf8Encode(String(++_drbgCounter) + ':' + nowTag))
             : concatBytes(bytes, utf8Encode(String(++_drbgCounter) + ':' + nowTag));
@@ -134,7 +105,7 @@
             arr.set(block.subarray(0, take), offset);
             offset += take;
         }
-        // Forward secrecy rekey
+
         _drbgKey = sha256Sync(concatBytes(_drbgKey, utf8Encode('rekey:' + (++_drbgCounter))));
         return arr;
     }
@@ -165,7 +136,7 @@
         if (_drbgKey) {
             return drbgFill(arr);
         }
-        throw new Error('No CSPRNG available. In embedded engines (e.g. Flutter QuickJS), call SalistCore.seedEntropy(bytes) or pass entropyBase64.');
+        throw new Error('No CSPRNG available. In embedded engines (e.g. Flutter QuickJS), call Senc.seedEntropy(bytes) or pass entropyBase64.');
     }
 
     function randomBytes(length) {
@@ -275,8 +246,8 @@
         const t = new Int16Array(256);
         t.fill(-1);
         for (let i = 0; i < B64_ALPHA.length; i++) t[B64_ALPHA.charCodeAt(i)] = i;
-        t[45] = 62; // '-' URL-safe tolerance
-        t[95] = 63; // '_' URL-safe tolerance
+        t[45] = 62;
+        t[95] = 63;
         return t;
     })();
 
@@ -368,10 +339,6 @@
         if (list.length === 0) throw new Error('At least one non-empty key is required');
         return list;
     }
-
-    // =========================================================================
-    // 2. CRC32 & ZIP ARCHIVE ENGINE (SalistZip)
-    // =========================================================================
 
     const CRC_TABLE = new Int32Array(256);
     for (let i = 0; i < 256; i++) {
@@ -504,11 +471,7 @@
         return files;
     }
 
-    const SalistZip = { zipSync: zipSync, unzipSync: unzipSync, crc32: crc32 };
-
-    // =========================================================================
-    // 3. PURE-JS CRYPTOGRAPHIC HASHES, HMAC & PBKDF2
-    // =========================================================================
+    const SencZip = { zipSync: zipSync, unzipSync: unzipSync, crc32: crc32 };
 
     function md5(input) {
         function add32(a, b) { return (a + b) & 0xFFFFFFFF; }
@@ -580,7 +543,6 @@
         return out;
     }
 
-    // --- Pure-JS SHA-1 (FIPS 180-4) ---
     function sha1Sync(input) {
         const data = toUint8Array(input);
         const len = data.length;
@@ -635,7 +597,6 @@
         return out;
     }
 
-    // --- Pure-JS SHA-256 (FIPS 180-4) with reusable compression state for fast PBKDF2 ---
     const SHA256_K = new Uint32Array([
         0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
         0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
@@ -710,7 +671,6 @@
         return out;
     }
 
-    // --- Pure-JS SHA-512 (FIPS 180-4) ---
     const SHA512_K = [
         0x428a2f98d728ae22n, 0x7137449123ef65cdn, 0xb5c0fbcfec4d3b2fn, 0xe9b5dba58189dbbcn,
         0x3956c25bf348b538n, 0x59f111f1b605d019n, 0x923f82a4af194f9bn, 0xab1c5ed5da6d8118n,
@@ -790,7 +750,6 @@
         return out;
     }
 
-    // --- Pure-JS HMAC-SHA256 & Optimized PBKDF2-HMAC-SHA256 ---
     function hmacSha256Context(keyBytes) {
         const key = keyBytes.length > 64 ? sha256Sync(keyBytes) : keyBytes;
         const ipadBlock = new Uint8Array(64);
@@ -813,7 +772,7 @@
         const innerBlk = new Uint8Array(64);
         innerBlk.set(data32, 0);
         innerBlk[32] = 0x80;
-        innerBlk[62] = 0x03; // (64 + 32) * 8 = 768 = 0x0300
+        innerBlk[62] = 0x03;
         innerBlk[63] = 0x00;
         sha256Compress(innerState, innerBlk, 0);
 
@@ -838,7 +797,6 @@
         const dataBytes = toUint8Array(data);
         const ctx = hmacSha256Context(keyBytes);
 
-        // Inner hash
         const innerState = new Uint32Array(ctx.innerInit);
         let off = 0;
         while (off + 64 <= dataBytes.length) {
@@ -856,7 +814,6 @@
         sha256Compress(innerState, tail, 0);
         if (tail.length === 128) sha256Compress(innerState, tail, 64);
 
-        // Outer hash
         const outerBlk = new Uint8Array(64);
         for (let i = 0; i < 8; i++) {
             const v = innerState[i];
@@ -927,7 +884,6 @@
         return out.subarray(0, dkLen);
     }
 
-    // Async digest helpers (WebCrypto -> Node crypto -> pure-JS)
     async function digestBytes(algo, input) {
         const data = toUint8Array(input);
         const subtle = getSubtleCrypto();
@@ -984,10 +940,6 @@
         };
     }
 
-    // =========================================================================
-    // 4. PURE-JS AES-256-GCM (FIPS 197 + NIST SP 800-38D)
-    // =========================================================================
-
     const AES_SBOX = new Uint8Array([
         0x63, 0x7c, 0x77, 0x7b, 0xf2, 0x6b, 0x6f, 0xc5, 0x30, 0x01, 0x67, 0x2b, 0xfe, 0xd7, 0xab, 0x76,
         0xca, 0x82, 0xc9, 0x7d, 0xfa, 0x59, 0x47, 0xf0, 0xad, 0xd4, 0xa2, 0xaf, 0x9c, 0xa4, 0x72, 0xc0,
@@ -1010,7 +962,7 @@
 
     function aes256ExpandKey(key32) {
         if (key32.length !== 32) throw new Error('AES-256 requires a 32-byte key');
-        const rk = new Uint8Array(240); // 15 round keys * 16 bytes
+        const rk = new Uint8Array(240);
         rk.set(key32, 0);
         let bytesGenerated = 32;
         let rconIter = 1;
@@ -1046,16 +998,14 @@
         for (let i = 0; i < 16; i++) s[i] = input16[i] ^ rk[i];
 
         for (let round = 1; round <= 14; round++) {
-            // SubBytes
+
             for (let i = 0; i < 16; i++) s[i] = AES_SBOX[s[i]];
 
-            // ShiftRows (column-major state: idx = col*4 + row)
             let t = s[1]; s[1] = s[5]; s[5] = s[9]; s[9] = s[13]; s[13] = t;
             t = s[2]; s[2] = s[10]; s[10] = t;
             t = s[6]; s[6] = s[14]; s[14] = t;
             t = s[15]; s[15] = s[11]; s[11] = s[7]; s[7] = s[3]; s[3] = t;
 
-            // MixColumns (skip on round 14)
             if (round < 14) {
                 for (let c = 0; c < 16; c += 4) {
                     const a0 = s[c], a1 = s[c + 1], a2 = s[c + 2], a3 = s[c + 3];
@@ -1067,7 +1017,6 @@
                 }
             }
 
-            // AddRoundKey
             const rkOff = round * 16;
             for (let i = 0; i < 16; i++) s[i] ^= rk[rkOff + i];
         }
@@ -1178,10 +1127,6 @@
         return gcmGctr(rk, icb, cipherBytes);
     }
 
-    // =========================================================================
-    // 5. STREAM CIPHER (SC), COMPACT CIPHER, LEGACY CIPHER & V4 AEAD
-    // =========================================================================
-
     class SC {
         constructor(k) {
             this.k = BigInt(k);
@@ -1282,7 +1227,6 @@
         return r;
     }
 
-    // --- V4 AES-256-GCM + PBKDF2 (250,000 iterations) ---
     async function deriveKeyWebCrypto(password, salt) {
         const subtle = getSubtleCrypto();
         const keyMaterial = await subtle.importKey(
@@ -1310,7 +1254,7 @@
             cipherBytes = aesGcmEncryptRawCipher(plain, password, salt, iv, iterations);
         }
 
-        const magic = utf8Encode(MARKER_V4);
+        const magic = utf8Encode(CONTAINER_MAGIC_V4);
         const result = new Uint8Array(8 + 16 + 12 + cipherBytes.length);
         result.set(magic, 0);
         result.set(salt, 8);
@@ -1352,7 +1296,7 @@
         const container = toUint8Array(containerBytes);
         if (container.length < 36 + 16) throw new Error('Invalid V4 Container: too short');
         const magicStr = utf8Decode(container.subarray(0, 8));
-        if (magicStr !== MARKER_V4) throw new Error('Invalid V4 Container');
+        if (magicStr !== CONTAINER_MAGIC_V4 && magicStr !== LEGACY_MAGIC_V4) throw new Error('Invalid V4 Container');
         const salt = container.subarray(8, 24);
         const iv = container.subarray(24, 36);
         const cipherBytes = container.subarray(36);
@@ -1374,7 +1318,7 @@
         const iv = randomBytes(12);
         const cipherBytes = aesGcmEncryptRawCipher(plain, password, salt, iv, iterations);
         const result = new Uint8Array(36 + cipherBytes.length);
-        result.set(utf8Encode(MARKER_V4), 0);
+        result.set(utf8Encode(CONTAINER_MAGIC_V4), 0);
         result.set(salt, 8);
         result.set(iv, 24);
         result.set(cipherBytes, 36);
@@ -1384,7 +1328,8 @@
     function aesGcmDecryptSync(containerBytes, password, options) {
         const container = toUint8Array(containerBytes);
         if (container.length < 52) throw new Error('Invalid V4 Container: too short');
-        if (utf8Decode(container.subarray(0, 8)) !== MARKER_V4) throw new Error('Invalid V4 Container');
+        const magicStr = utf8Decode(container.subarray(0, 8));
+        if (magicStr !== CONTAINER_MAGIC_V4 && magicStr !== LEGACY_MAGIC_V4) throw new Error('Invalid V4 Container');
         const salt = container.subarray(8, 24);
         const iv = container.subarray(24, 36);
         const cipherBytes = container.subarray(36);
@@ -1425,12 +1370,12 @@
         if (container.length < 8) throw new Error('Invalid container format');
         const keyList = normalizeKeys(keys);
         const magicStr = utf8Decode(container.subarray(0, 8));
-        if (magicStr === MARKER_JS) {
+        if (magicStr === MARKER_JS || magicStr === LEGACY_MAGIC_JS) {
             const res = compactDecrypt(container.subarray(8), keyList);
             if (!res.verified) throw new Error('Authentication failed or incorrect key');
             return res.data;
         }
-        if (magicStr !== MARKER_V4) throw new Error('Invalid container format');
+        if (magicStr !== CONTAINER_MAGIC_V4 && magicStr !== LEGACY_MAGIC_V4) throw new Error('Invalid container format');
         let data = container;
         for (let i = keyList.length - 1; i >= 0; i--) {
             data = await aesGcmDecrypt(data, keyList[i], options);
@@ -1443,22 +1388,18 @@
         if (container.length < 8) throw new Error('Invalid container format');
         const keyList = normalizeKeys(keys);
         const magicStr = utf8Decode(container.subarray(0, 8));
-        if (magicStr === MARKER_JS) {
+        if (magicStr === MARKER_JS || magicStr === LEGACY_MAGIC_JS) {
             const res = compactDecrypt(container.subarray(8), keyList);
             if (!res.verified) throw new Error('Authentication failed or incorrect key');
             return res.data;
         }
-        if (magicStr !== MARKER_V4) throw new Error('Invalid container format');
+        if (magicStr !== CONTAINER_MAGIC_V4 && magicStr !== LEGACY_MAGIC_V4) throw new Error('Invalid container format');
         let data = container;
         for (let i = keyList.length - 1; i >= 0; i--) {
             data = aesGcmDecryptSync(data, keyList[i], options);
         }
         return data;
     }
-
-    // =========================================================================
-    // 6. HIGH-LEVEL TEXT ENCRYPTION / DECRYPTION / AUTO-DETECTION
-    // =========================================================================
 
     function detectFormat(str) {
         if (!str || typeof str !== 'string') return { type: 'unknown', label: 'UNKNOWN' };
@@ -1467,10 +1408,10 @@
         if (trimmed.startsWith('S:')) {
             return { type: 'compact', label: 'COMPACT CIPHER', description: 'Encrypted Stream Payload' };
         }
-        if (trimmed.startsWith(MARKER_V4 + ':')) {
+        if (trimmed.startsWith(MARKER_V4 + ':') || trimmed.startsWith('SALISTv4:')) {
             return { type: 'v4', label: 'AES-256-GCM', description: 'Cascaded Authenticated Payload' };
         }
-        if (trimmed.startsWith(MARKER + ':')) {
+        if (trimmed.startsWith(MARKER + ':') || trimmed.startsWith(LEGACY_MARKER + ':')) {
             return { type: 'legacy', label: 'LEGACY CIPHER', description: 'Encrypted Stream Payload' };
         }
         if (trimmed.length >= 8 && /^[a-fA-F0-9]{32,128}$/.test(trimmed)) {
@@ -1521,25 +1462,26 @@
             const res = compactDecrypt(raw, keys);
             return { text: utf8Decode(res.data), verified: res.verified, format: 'compact', warning: !res.verified };
         }
-        if (enc.startsWith(MARKER_V4 + ':')) {
-            const data = b64u8(enc.substring(MARKER_V4.length + 1));
+        if (enc.startsWith(MARKER_V4 + ':') || enc.startsWith('SALISTv4:')) {
+            const prefLen = enc.startsWith(MARKER_V4 + ':') ? MARKER_V4.length + 1 : 9;
+            const data = b64u8(enc.substring(prefLen));
             const dec = await multiLayerV4Decrypt(data, keys, options);
             return { text: utf8Decode(dec), verified: true, format: 'v4', warning: false };
         }
-        if (enc.startsWith(MARKER + ':')) {
-            const data = b64u8(enc.substring(MARKER.length + 1));
+        if (enc.startsWith(MARKER + ':') || enc.startsWith(LEGACY_MARKER + ':')) {
+            const prefLen = enc.startsWith(MARKER + ':') ? MARKER.length + 1 : LEGACY_MARKER.length + 1;
+            const data = b64u8(enc.substring(prefLen));
             const dec = mDecLegacy(data, keys);
             return { text: utf8Decode(dec), verified: true, format: 'legacy', warning: false };
         }
 
-        // Prefixless auto-trial: compact -> v4 -> legacy
         const raw = b64u8(enc);
         try {
             const res = compactDecrypt(raw, keys);
             if (res.verified) {
                 return { text: utf8Decode(res.data), verified: true, format: 'compact', warning: false };
             }
-            // If CRC did not match, try V4 before returning unverified compact/legacy
+
             try {
                 const decV4 = await multiLayerV4Decrypt(raw, keys, options);
                 return { text: utf8Decode(decV4), verified: true, format: 'v4', warning: false };
@@ -1567,13 +1509,15 @@
             const res = compactDecrypt(raw, keys);
             return { text: utf8Decode(res.data), verified: res.verified, format: 'compact', warning: !res.verified };
         }
-        if (enc.startsWith(MARKER_V4 + ':')) {
-            const data = b64u8(enc.substring(MARKER_V4.length + 1));
+        if (enc.startsWith(MARKER_V4 + ':') || enc.startsWith('SALISTv4:')) {
+            const prefLen = enc.startsWith(MARKER_V4 + ':') ? MARKER_V4.length + 1 : 9;
+            const data = b64u8(enc.substring(prefLen));
             const dec = multiLayerV4DecryptSync(data, keys, options);
             return { text: utf8Decode(dec), verified: true, format: 'v4', warning: false };
         }
-        if (enc.startsWith(MARKER + ':')) {
-            const data = b64u8(enc.substring(MARKER.length + 1));
+        if (enc.startsWith(MARKER + ':') || enc.startsWith(LEGACY_MARKER + ':')) {
+            const prefLen = enc.startsWith(MARKER + ':') ? MARKER.length + 1 : LEGACY_MARKER.length + 1;
+            const data = b64u8(enc.substring(prefLen));
             const dec = mDecLegacy(data, keys);
             return { text: utf8Decode(dec), verified: true, format: 'legacy', warning: false };
         }
@@ -1601,16 +1545,12 @@
         }
     }
 
-    // =========================================================================
-    // 7. FILE & ARCHIVE CONTAINER ENCRYPTION / DECRYPTION
-    // =========================================================================
-
     function packFilesPayload(files) {
         if (!Array.isArray(files) || files.length === 0) {
             throw new Error('At least one file entry is required');
         }
         let payloadData, meta, outName;
-        if (files.length === 1 && !String(files[0].name || '').endsWith('.salist')) {
+        if (files.length === 1 && !String(files[0].name || '').endsWith('.senc') && !String(files[0].name || '').endsWith('.salist')) {
             const f = files[0];
             const fileBytes = toUint8Array(f.data);
             meta = {
@@ -1619,7 +1559,7 @@
                 size: typeof f.size === 'number' ? f.size : fileBytes.length
             };
             payloadData = fileBytes;
-            outName = meta.name + '.salist';
+            outName = meta.name + '.senc';
         } else {
             const zipEntries = {};
             for (let i = 0; i < files.length; i++) {
@@ -1628,7 +1568,7 @@
             }
             payloadData = zipSync(zipEntries);
             meta = { name: 'archive.zip', type: 'application/zip', isZip: true };
-            outName = 'encrypted_archive.salist';
+            outName = 'encrypted_archive.senc';
         }
         const metaBytes = utf8Encode(JSON.stringify(meta));
         const combined = new Uint8Array(4 + metaBytes.length + payloadData.length);
@@ -1679,10 +1619,6 @@
         const decBytes = multiLayerV4DecryptSync(cipherBytes, keys, options);
         return unpackFilesPayload(decBytes);
     }
-
-    // =========================================================================
-    // 8. PURE-JS ZLIB INFLATE & PNG CODEC (For Cross-Platform Image & Stego)
-    // =========================================================================
 
     function adler32(data) {
         let a = 1, b = 0;
@@ -1901,15 +1837,15 @@
         const idv = new DataView(ihdr.buffer);
         idv.setUint32(0, width, false);
         idv.setUint32(4, height, false);
-        ihdr[8] = 8; // bit depth
-        ihdr[9] = 6; // RGBA
+        ihdr[8] = 8;
+        ihdr[9] = 6;
         ihdr[10] = 0; ihdr[11] = 0; ihdr[12] = 0;
 
         const stride = width * 4;
         const raw = new Uint8Array(height * (1 + stride));
         for (let y = 0; y < height; y++) {
             const rowOut = y * (1 + stride);
-            raw[rowOut] = 0; // Filter None
+            raw[rowOut] = 0;
             raw.set(pixels.subarray(y * stride, (y + 1) * stride), rowOut + 1);
         }
         const compressed = zlibCompressStored(raw);
@@ -2055,10 +1991,6 @@
         throw new Error('Unsupported PNG colorType/bitDepth: ' + colorType + '/' + bitDepth);
     }
 
-    // =========================================================================
-    // 9. IMAGE PIXEL SCRAMBLING & WATERMARK (RGBA + PNG)
-    // =========================================================================
-
     function addWatermarkRGBA(rgba) {
         const d = toUint8Array(rgba);
         for (let i = 0; i < WATERMARK_BYTES.length; i++) {
@@ -2074,16 +2006,17 @@
 
     function hasWatermarkRGBA(rgba) {
         const d = toUint8Array(rgba);
-        let m = 0;
+        let mNew = 0, mOld = 0;
         for (let i = 0; i < Math.min(WATERMARK_BYTES.length, 10); i++) {
             let e = 0;
             for (let b = 0; b < 8; b++) {
                 const p = i * 8 + b;
                 if (p * 4 < d.length) e |= (d[p * 4] & 1) << b;
             }
-            if (e === WATERMARK_BYTES[i]) m++;
+            if (e === WATERMARK_BYTES[i]) mNew++;
+            if (e === LEGACY_WATERMARK_BYTES[i]) mOld++;
         }
-        return m >= 5;
+        return mNew >= 5 || mOld >= 5;
     }
 
     function deriveImageKeyBig(keys) {
@@ -2142,10 +2075,6 @@
         };
     }
 
-    // =========================================================================
-    // 10. STEGANOGRAPHY (Block-Contrast 'SLST' + LSB Fallback 'SL...ED')
-    // =========================================================================
-
     function stegoCapacity(width, height) {
         const w = width | 0, h = height | 0;
         const maxChars = Math.floor((w * h * 3) / 12);
@@ -2167,7 +2096,7 @@
 
         const crc = crc32(enc) & 0xFFFF;
         const payload = new Uint8Array(8 + enc.length);
-        payload[0] = 83; payload[1] = 76; payload[2] = 83; payload[3] = 84; // 'SLST'
+        payload[0] = 83; payload[1] = 69; payload[2] = 78; payload[3] = 67;
         payload[4] = (enc.length >> 8) & 0xFF;
         payload[5] = enc.length & 0xFF;
         payload.set(enc, 6);
@@ -2279,7 +2208,7 @@
                 bytes.push(b);
             }
 
-            if (bytes.length >= 8 && bytes[0] === 83 && bytes[1] === 76 && bytes[2] === 83 && bytes[3] === 84) {
+            if (bytes.length >= 8 && ((bytes[0] === 83 && bytes[1] === 69 && bytes[2] === 78 && bytes[3] === 67) || (bytes[0] === 83 && bytes[1] === 76 && bytes[2] === 83 && bytes[3] === 84))) {
                 const encLen = (bytes[4] << 8) | bytes[5];
                 if (encLen > 0 && bytes.length >= 8 + encLen) {
                     const encBytes = new Uint8Array(bytes.slice(6, 6 + encLen));
@@ -2295,7 +2224,6 @@
             }
         }
 
-        // LSB Fallback ('SL...ED')
         const maxPixels = Math.min(Math.floor(d.length / 4), 100000);
         const bin = new Array(maxPixels);
         for (let i = 0; i < maxPixels; i++) {
@@ -2346,10 +2274,6 @@
         return stegoExtractRGBA(decoded.rgba, decoded.width, decoded.height, keys);
     }
 
-    // =========================================================================
-    // 11. SECURITY TOOLS (KeyGen, PasswordGen, Entropy)
-    // =========================================================================
-
     function generateKey() {
         return '0x' + bytesToHex(randomBytes(16), true);
     }
@@ -2382,7 +2306,6 @@
         if (useSymbols) charset += '!@#$%^&*()_+-=[]{}|;:,.<>?';
         if (!charset) charset = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789!@#$%^&*';
 
-        // Rejection sampling to eliminate modulo bias
         const charsLen = charset.length;
         const limit = Math.floor(0x100000000 / charsLen) * charsLen;
         let pass = '';
@@ -2394,16 +2317,12 @@
         return { password: pass, entropy: calculateEntropy(pass) };
     }
 
-    // =========================================================================
-    // 12. UNIVERSAL CROSS-LANGUAGE JSON-RPC DISPATCHER
-    // =========================================================================
-
     function rpcParseBytes(val, encoding) {
         if (val instanceof Uint8Array) return val;
         if (typeof val !== 'string') throw new Error('Expected string data');
         if (encoding === 'utf8') return utf8Encode(val);
         if (encoding === 'hex') return hexToBytes(val);
-        return b64u8(val); // default base64
+        return b64u8(val);
     }
 
     async function rpc(reqOrJson) {
@@ -2646,10 +2565,6 @@
         return JSON.stringify(rpcSync(jsonString));
     }
 
-    // =========================================================================
-    // 13. CROSS-OS CLI, --stdio JSON-LINES SERVER & --serve HTTP MICRO-SERVER
-    // =========================================================================
-
     function parseCliArgs(argv) {
         const opts = { _: [], keys: [], ins: [] };
         for (let i = 0; i < argv.length; i++) {
@@ -2729,8 +2644,8 @@
                 res.end(JSON.stringify({ ok: false, error: 'Not found' }));
             });
             await new Promise(function (resolve) { server.listen(port, '127.0.0.1', resolve); });
-            process.stdout.write('SalistCore HTTP RPC listening on http://127.0.0.1:' + port + '\n');
-            await new Promise(function () { }); // Keep alive until SIGINT/SIGTERM
+            process.stdout.write('senc HTTP RPC listening on http://127.0.0.1:' + port + '\n');
+            await new Promise(function () { });
             return 0;
         }
 
@@ -2739,19 +2654,19 @@
 
         if (!cmd || cmd === 'help' || opts.help) {
             process.stdout.write([
-                'SalistCore v' + VERSION + ' — Universal Cross-Platform & Cross-Language Crypto Engine',
+                'senc v' + VERSION + ' — Universal Cross-Platform & Cross-Language Crypto Engine',
                 'Usage:',
-                '  node salist_core.js text encrypt -k <key> [-k <key2>] -t <text> [-f compact|v4|legacy]',
-                '  node salist_core.js text decrypt -k <key> -t <payload>',
-                '  node salist_core.js file encrypt -k <key> -i <file1> [-i <file2>] -o <out.salist>',
-                '  node salist_core.js file decrypt -k <key> -i <in.salist> -o <out_file_or_dir>',
-                '  node salist_core.js image encrypt -k <key> -i <in.png> -o <out.png>',
-                '  node salist_core.js image decrypt -k <key> -i <in.png> -o <out.png>',
-                '  node salist_core.js stego embed -k <key> -i <carrier.png> -t <secret> -o <out.png>',
-                '  node salist_core.js stego extract -k <key> -i <stego.png>',
-                '  node salist_core.js hash [-t <text> | -i <file>]',
-                '  node salist_core.js keygen | passgen [-l <len>] | entropy -t <pass> | detect -t <payload>',
-                '  node salist_core.js --rpc \'<json>\' | --stdio | --serve [-p 6779]'
+                '  node senc.js text encrypt -k <key> [-k <key2>] -t <text> [-f compact|v4|legacy]',
+                '  node senc.js text decrypt -k <key> -t <payload>',
+                '  node senc.js file encrypt -k <key> -i <file1> [-i <file2>] -o <out.senc>',
+                '  node senc.js file decrypt -k <key> -i <in.senc> -o <out_file_or_dir>',
+                '  node senc.js image encrypt -k <key> -i <in.png> -o <out.png>',
+                '  node senc.js image decrypt -k <key> -i <in.png> -o <out.png>',
+                '  node senc.js stego embed -k <key> -i <carrier.png> -t <secret> -o <out.png>',
+                '  node senc.js stego extract -k <key> -i <stego.png>',
+                '  node senc.js hash [-t <text> | -i <file>]',
+                '  node senc.js keygen | passgen [-l <len>] | entropy -t <pass> | detect -t <payload>',
+                '  node senc.js --rpc \'<json>\' | --stdio | --serve [-p 6779]'
             ].join('\n') + '\n');
             return 0;
         }
@@ -2827,14 +2742,14 @@
             const raw = new Uint8Array(fs.readFileSync(opts.ins[0]));
             if (sub === 'encrypt') {
                 const res = encryptImagePNG(raw, opts.keys);
-                const outPath = opts.out || 'salist_encrypted.png';
+                const outPath = opts.out || 'senc_encrypted.png';
                 fs.writeFileSync(outPath, res.png);
                 process.stdout.write(JSON.stringify({ outPath: outPath, width: res.width, height: res.height }) + '\n');
                 return 0;
             }
             if (sub === 'decrypt') {
                 const res = decryptImagePNG(raw, opts.keys);
-                const outPath = opts.out || 'salist_decrypted.png';
+                const outPath = opts.out || 'senc_decrypted.png';
                 fs.writeFileSync(outPath, res.png);
                 process.stdout.write(JSON.stringify({ outPath: outPath, width: res.width, height: res.height, watermarked: res.watermarked }) + '\n');
                 return 0;
@@ -2844,7 +2759,7 @@
             const raw = new Uint8Array(fs.readFileSync(opts.ins[0]));
             if (sub === 'embed') {
                 const res = stegoEmbedPNG(raw, opts.text || '', opts.keys);
-                const outPath = opts.out || 'salist_hidden.png';
+                const outPath = opts.out || 'senc_hidden.png';
                 fs.writeFileSync(outPath, res.png);
                 process.stdout.write(JSON.stringify({ outPath: outPath, width: res.width, height: res.height, method: res.method }) + '\n');
                 return 0;
@@ -2859,10 +2774,6 @@
         throw new Error('Invalid CLI command. Run with "help" for usage.');
     }
 
-    // =========================================================================
-    // 14. PUBLIC EXPORTED API
-    // =========================================================================
-
     return {
         VERSION: VERSION,
         MARKER: MARKER,
@@ -2871,7 +2782,6 @@
         PBKDF2_ITERATIONS: PBKDF2_ITERATIONS,
         WATERMARK_BYTES: WATERMARK_BYTES,
 
-        // Environment & Byte/Encoding helpers
         hasSubtle: hasSubtle,
         hasNativeCsprng: hasNativeCsprng,
         setRandomProvider: setRandomProvider,
@@ -2885,7 +2795,6 @@
         hexToBytes: hexToBytes,
         constantTimeEqual: constantTimeEqual,
 
-        // Hashes, HMAC & KDF
         crc32: crc32,
         md5: md5,
         sha1Sync: sha1Sync,
@@ -2899,11 +2808,9 @@
         hmacSha256Sync: hmacSha256Sync,
         pbkdf2Sha256Sync: pbkdf2Sha256Sync,
 
-        // Low-level Pure-JS AES-256-GCM
         aes256GcmEncryptPure: aes256GcmEncryptPure,
         aes256GcmDecryptPure: aes256GcmDecryptPure,
 
-        // Salist Ciphers & Containers
         SC: SC,
         compactEncrypt: compactEncrypt,
         compactDecrypt: compactDecrypt,
@@ -2919,15 +2826,13 @@
         multiLayerV4EncryptSync: multiLayerV4EncryptSync,
         multiLayerV4DecryptSync: multiLayerV4DecryptSync,
 
-        // High-level Text & Format Detection
         detectFormat: detectFormat,
         encryptText: encryptText,
         decryptText: decryptText,
         encryptTextSync: encryptTextSync,
         decryptTextSync: decryptTextSync,
 
-        // Zip & File Containers
-        SalistZip: SalistZip,
+        SencZip: SencZip,
         packFilesPayload: packFilesPayload,
         unpackFilesPayload: unpackFilesPayload,
         encryptFiles: encryptFiles,
@@ -2935,11 +2840,9 @@
         encryptFilesSync: encryptFilesSync,
         decryptFilesSync: decryptFilesSync,
 
-        // PNG Codec
         encodePNG: encodePNG,
         decodePNG: decodePNG,
 
-        // Image Encryption & Watermark
         addWatermarkRGBA: addWatermarkRGBA,
         hasWatermarkRGBA: hasWatermarkRGBA,
         processImageRGBA: processImageRGBA,
@@ -2948,19 +2851,16 @@
         encryptImagePNG: encryptImagePNG,
         decryptImagePNG: decryptImagePNG,
 
-        // Steganography
         stegoCapacity: stegoCapacity,
         stegoEmbedRGBA: stegoEmbedRGBA,
         stegoExtractRGBA: stegoExtractRGBA,
         stegoEmbedPNG: stegoEmbedPNG,
         stegoExtractPNG: stegoExtractPNG,
 
-        // Security Tools
         generateKey: generateKey,
         generatePassword: generatePassword,
         calculateEntropy: calculateEntropy,
 
-        // Universal Cross-Language JSON-RPC & CLI
         rpc: rpc,
         rpcJson: rpcJson,
         rpcSync: rpcSync,

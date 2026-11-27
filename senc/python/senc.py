@@ -1,24 +1,3 @@
-"""
-SALIST ENCRYPT — COMPLETE PYTHON CRYPTOGRAPHIC LIBRARY (salist_core.py)
-========================================================================
-100% byte-for-byte compatible with salist_core.js and salist_core.dart.
-Zero mandatory external dependencies (pure Python stdlib fallback built in;
-automatically uses `cryptography` or `pycryptodome` for AES-256-GCM if installed).
-
-Features:
-  - Text Encryption     : Compact ('S:...'), V4 AES-256-GCM ('SALISTv4:...'),
-                          JS Fallback ('SALISTjs'), Legacy ('SALIST:...'),
-                          auto-format detection & prefixless trial decryption
-  - File & Zip Archive  : SalistZip (CRC32 + ZIP Store/Deflate), single-file &
-                          multi-file V4 cascaded containers
-  - Image Scrambling    : Raw RGBA & PNG cipher + SALIST2025 watermark
-                          (includes pure-Python PNG encoder/decoder via stdlib zlib)
-  - Steganography       : Block-contrast ('SLST' + CRC16) & LSB ('SL...ED')
-                          on raw RGBA and PNG images
-  - Security Tools      : Key generator, unbiased password generator, entropy,
-                          MD5, SHA-1, SHA-256, SHA-512, HMAC-SHA256, PBKDF2-HMAC-SHA256
-"""
-
 from __future__ import annotations
 
 import base64
@@ -35,14 +14,18 @@ import io
 import zlib
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
-VERSION = "4.12.4-py.1"
-MARKER = "SALIST"
-MARKER_V4 = "SALISTv4"
-MARKER_JS = "SALISTjs"
+VERSION = "4.12.4-senc-py.1"
+MARKER = "SENC"
+LEGACY_MARKER = "SALIST"
+MARKER_V4 = "SENCv4"
+CONTAINER_MAGIC_V4 = b"SENCv4.0"
+LEGACY_MAGIC_V4 = b"SALISTv4"
+MARKER_JS = b"SENCjs.0"
+LEGACY_MAGIC_JS = b"SALISTjs"
 PBKDF2_ITERATIONS = 250_000
-WATERMARK_BYTES = bytes([83, 65, 76, 73, 83, 84, 50, 48, 50, 53])  # b"SALIST2025"
+WATERMARK_BYTES = bytes([83, 69, 78, 67, 95, 50, 48, 50, 53, 33])
+LEGACY_WATERMARK_BYTES = bytes([83, 65, 76, 73, 83, 84, 50, 48, 50, 53])
 
-# Optional accelerated AES-256-GCM backends
 try:
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM as _CryptoAESGCM
     _HAS_CRYPTOGRAPHY = True
@@ -57,14 +40,8 @@ except Exception:
     _PyCryptoAES = None
     _HAS_PYCRYPTODOME = False
 
-
 BytesLike = Union[bytes, bytearray, memoryview, str]
 KeysLike = Union[str, Sequence[str]]
-
-
-# =============================================================================
-# 1. BYTE, ENCODING & KEY HELPERS
-# =============================================================================
 
 def to_bytes(data: BytesLike) -> bytes:
     if isinstance(data, bytes):
@@ -75,20 +52,16 @@ def to_bytes(data: BytesLike) -> bytes:
         return data.encode("utf-8")
     raise TypeError(f"Expected bytes, bytearray, memoryview, or str; got {type(data).__name__}")
 
-
 def utf8_encode(text: str) -> bytes:
     if not isinstance(text, str):
         raise TypeError("utf8_encode expects a str")
     return text.encode("utf-8")
 
-
 def utf8_decode(data: BytesLike, errors: str = "strict") -> str:
     return to_bytes(data).decode("utf-8", errors=errors)
 
-
 def u8b64(data: BytesLike) -> str:
     return base64.b64encode(to_bytes(data)).decode("ascii")
-
 
 def b64u8(text: str) -> bytes:
     if not isinstance(text, str):
@@ -96,18 +69,16 @@ def b64u8(text: str) -> bytes:
     clean = re.sub(r"\s+", "", text)
     if not clean:
         return b""
-    # Tolerate URL-safe - and _ just like salist_core.js
+
     clean = clean.replace("-", "+").replace("_", "/")
     pad = (-len(clean)) % 4
     if pad == 3:
         raise ValueError("Invalid Base64 string length")
     return base64.b64decode(clean + ("=" * pad), validate=True)
 
-
 def bytes_to_hex(data: BytesLike, upper: bool = False) -> str:
     h = to_bytes(data).hex()
     return h.upper() if upper else h
-
 
 def hex_to_bytes(hex_str: str) -> bytes:
     clean = re.sub(r"\s+", "", str(hex_str))
@@ -115,10 +86,8 @@ def hex_to_bytes(hex_str: str) -> bytes:
         clean = clean[2:]
     return bytes.fromhex(clean)
 
-
 def constant_time_equal(a: BytesLike, b: BytesLike) -> bool:
     return hmac.compare_digest(to_bytes(a), to_bytes(b))
-
 
 def normalize_keys(keys: KeysLike) -> List[str]:
     if isinstance(keys, str):
@@ -137,7 +106,6 @@ def normalize_keys(keys: KeysLike) -> List[str]:
         raise ValueError("At least one non-empty key is required")
     return out
 
-
 def _parse_js_bigint(s: str) -> int:
     s = s.strip()
     if not s:
@@ -147,42 +115,29 @@ def _parse_js_bigint(s: str) -> int:
         return int(s, 0)
     return int(s, 10)
 
-
-# =============================================================================
-# 2. HASHES, CRC32, HMAC-SHA256 & PBKDF2-HMAC-SHA256
-# =============================================================================
-
 def crc32(data: BytesLike) -> int:
     return zlib.crc32(to_bytes(data)) & 0xFFFFFFFF
-
 
 def md5(data: BytesLike) -> str:
     return hashlib.md5(to_bytes(data)).hexdigest()
 
-
 def sha1_bytes(data: BytesLike) -> bytes:
     return hashlib.sha1(to_bytes(data)).digest()
-
 
 def sha256_bytes(data: BytesLike) -> bytes:
     return hashlib.sha256(to_bytes(data)).digest()
 
-
 def sha512_bytes(data: BytesLike) -> bytes:
     return hashlib.sha512(to_bytes(data)).digest()
-
 
 def sha1(data: BytesLike) -> str:
     return sha1_bytes(data).hex()
 
-
 def sha256(data: BytesLike) -> str:
     return sha256_bytes(data).hex()
 
-
 def sha512(data: BytesLike) -> str:
     return sha512_bytes(data).hex()
-
 
 def digest_all(data: BytesLike) -> Dict[str, str]:
     raw = to_bytes(data)
@@ -193,18 +148,11 @@ def digest_all(data: BytesLike) -> Dict[str, str]:
         "sha512": sha512(raw),
     }
 
-
 def hmac_sha256(key: BytesLike, data: BytesLike) -> bytes:
     return hmac.new(to_bytes(key), to_bytes(data), hashlib.sha256).digest()
 
-
 def pbkdf2_sha256(password: BytesLike, salt: BytesLike, iterations: int = PBKDF2_ITERATIONS, dk_len: int = 32) -> bytes:
     return hashlib.pbkdf2_hmac("sha256", to_bytes(password), to_bytes(salt), iterations, dk_len)
-
-
-# =============================================================================
-# 3. PURE-PYTHON AES-256-GCM FALLBACK (FIPS 197 + NIST SP 800-38D)
-# =============================================================================
 
 _AES_SBOX = (
     0x63, 0x7c, 0x77, 0x7b, 0xf2, 0x6b, 0x6f, 0xc5, 0x30, 0x01, 0x67, 0x2b, 0xfe, 0xd7, 0xab, 0x76,
@@ -226,7 +174,6 @@ _AES_SBOX = (
 )
 _AES_RCON = (0x00, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80, 0x1B, 0x36)
 _GF128_R = 0xE1000000000000000000000000000000
-
 
 def _aes256_expand_key(key32: bytes) -> List[int]:
     if len(key32) != 32:
@@ -250,10 +197,8 @@ def _aes256_expand_key(key32: bytes) -> List[int]:
             rk.append(rk[base + i] ^ temp[i])
     return rk
 
-
 def _xtime(a: int) -> int:
     return ((a << 1) ^ 0x1B) & 0xFF if (a & 0x80) else (a << 1) & 0xFF
-
 
 def _aes256_encrypt_block(block16: bytes, rk: List[int]) -> bytes:
     s = [block16[i] ^ rk[i] for i in range(16)]
@@ -276,7 +221,6 @@ def _aes256_encrypt_block(block16: bytes, rk: List[int]) -> bytes:
             s[i] ^= rk[off + i]
     return bytes(s)
 
-
 def _gf128_mul_int(x: int, y: int) -> int:
     z = 0
     v = x
@@ -288,7 +232,6 @@ def _gf128_mul_int(x: int, y: int) -> int:
         if lsb:
             v ^= _GF128_R
     return z
-
 
 def _ghash(h_int: int, aad: bytes, cipher: bytes) -> bytes:
     y = 0
@@ -304,11 +247,9 @@ def _ghash(h_int: int, aad: bytes, cipher: bytes) -> bytes:
     y = _gf128_mul_int(y, h_int)
     return y.to_bytes(16, "big")
 
-
 def _inc32(cb: bytearray) -> None:
     val = (int.from_bytes(cb[12:16], "big") + 1) & 0xFFFFFFFF
     cb[12:16] = val.to_bytes(4, "big")
-
 
 def _gcm_gctr(rk: List[int], icb: bytes, data: bytes) -> bytes:
     out = bytearray(len(data))
@@ -320,7 +261,6 @@ def _gcm_gctr(rk: List[int], icb: bytes, data: bytes) -> bytes:
             out[off + i] = b ^ ks[i]
         _inc32(cb)
     return bytes(out)
-
 
 def aes256_gcm_encrypt_pure(plain: BytesLike, key32: bytes, iv: bytes, aad: BytesLike = b"") -> bytes:
     pt = to_bytes(plain)
@@ -334,7 +274,6 @@ def aes256_gcm_encrypt_pure(plain: BytesLike, key32: bytes, iv: bytes, aad: Byte
     s = _ghash(h_int, aad_b, ct)
     tag = _gcm_gctr(rk, j0, s)
     return ct + tag
-
 
 def aes256_gcm_decrypt_pure(cipher_and_tag: BytesLike, key32: bytes, iv: bytes, aad: BytesLike = b"") -> bytes:
     buf = to_bytes(cipher_and_tag)
@@ -354,7 +293,6 @@ def aes256_gcm_decrypt_pure(cipher_and_tag: BytesLike, key32: bytes, iv: bytes, 
     _inc32(icb)
     return _gcm_gctr(rk, bytes(icb), ct)
 
-
 def _aes_gcm_encrypt_raw(plain: bytes, key32: bytes, iv: bytes, force_pure: bool = False) -> bytes:
     if not force_pure:
         if _HAS_CRYPTOGRAPHY:
@@ -364,7 +302,6 @@ def _aes_gcm_encrypt_raw(plain: bytes, key32: bytes, iv: bytes, force_pure: bool
             ct, tag = cipher.encrypt_and_digest(plain)
             return ct + tag
     return aes256_gcm_encrypt_pure(plain, key32, iv, b"")
-
 
 def _aes_gcm_decrypt_raw(cipher_and_tag: bytes, key32: bytes, iv: bytes, force_pure: bool = False) -> bytes:
     if len(cipher_and_tag) < 16:
@@ -377,13 +314,7 @@ def _aes_gcm_decrypt_raw(cipher_and_tag: bytes, key32: bytes, iv: bytes, force_p
             return cipher.decrypt_and_verify(cipher_and_tag[:-16], cipher_and_tag[-16:])
     return aes256_gcm_decrypt_pure(cipher_and_tag, key32, iv, b"")
 
-
-# =============================================================================
-# 4. SALIST CIPHERS (SC, COMPACT, LEGACY, V4 AEAD, SALISTjs)
-# =============================================================================
-
 class SC:
-    """Salist BigInt-keyed RC4-like Stream Cipher (matches JS SC class)."""
 
     def __init__(self, k: int) -> None:
         self.k = int(k)
@@ -419,16 +350,14 @@ class SC:
     def dec(self, data: BytesLike) -> bytes:
         return self.enc(data)
 
-
 def derive_compact_key_big(key_str: str) -> int:
-    # Match JS String.prototype.charCodeAt() over UTF-16 code units
+
     u16 = key_str.encode("utf-16-le")
     key_big = 0
     for off in range(0, len(u16), 2):
         code_unit = u16[off] | (u16[off + 1] << 8)
         key_big = (key_big << 5) - key_big + code_unit
     return key_big if key_big != 0 else 123456789
-
 
 def compact_encrypt(plain_bytes: BytesLike, keys: KeysLike) -> bytes:
     inp = to_bytes(plain_bytes)
@@ -438,7 +367,6 @@ def compact_encrypt(plain_bytes: BytesLike, keys: KeysLike) -> bytes:
         data = SC(derive_compact_key_big(k)).enc(data)
     crc = crc32(inp) & 0xFFFF
     return data + bytes([(crc >> 8) & 0xFF, crc & 0xFF])
-
 
 def compact_decrypt(cipher_with_crc: BytesLike, keys: KeysLike) -> Dict[str, Any]:
     inp = to_bytes(cipher_with_crc)
@@ -453,7 +381,6 @@ def compact_decrypt(cipher_with_crc: BytesLike, keys: KeysLike) -> Dict[str, Any
     calc_crc = crc32(data) & 0xFFFF
     return {"data": data, "verified": calc_crc == expected_crc}
 
-
 def m_enc_legacy(data: BytesLike, keys: KeysLike) -> bytes:
     key_list = normalize_keys(keys)
     r = to_bytes(data)
@@ -461,14 +388,12 @@ def m_enc_legacy(data: BytesLike, keys: KeysLike) -> bytes:
         r = SC(_parse_js_bigint(k)).enc(r)
     return r
 
-
 def m_dec_legacy(data: BytesLike, keys: KeysLike) -> bytes:
     key_list = normalize_keys(keys)
     r = to_bytes(data)
     for k in reversed(key_list):
         r = SC(_parse_js_bigint(k)).dec(r)
     return r
-
 
 def aes_gcm_encrypt(
     plain_bytes: BytesLike,
@@ -482,8 +407,7 @@ def aes_gcm_encrypt(
     iv = secrets.token_bytes(12)
     key32 = pbkdf2_sha256(password.encode("utf-8"), salt, iterations, 32)
     cipher_bytes = _aes_gcm_encrypt_raw(plain, key32, iv, force_pure=force_pure)
-    return MARKER_V4.encode("ascii") + salt + iv + cipher_bytes
-
+    return CONTAINER_MAGIC_V4 + salt + iv + cipher_bytes
 
 def aes_gcm_decrypt(
     container_bytes: BytesLike,
@@ -495,7 +419,7 @@ def aes_gcm_decrypt(
     container = to_bytes(container_bytes)
     if len(container) < 52:
         raise ValueError("Invalid V4 Container: too short")
-    if container[:8] != b"SALISTv4":
+    if container[:8] not in (CONTAINER_MAGIC_V4, LEGACY_MAGIC_V4):
         raise ValueError("Invalid V4 Container")
     salt = container[8:24]
     iv = container[24:36]
@@ -503,10 +427,8 @@ def aes_gcm_decrypt(
     key32 = pbkdf2_sha256(password.encode("utf-8"), salt, iterations, 32)
     return _aes_gcm_decrypt_raw(cipher_bytes, key32, iv, force_pure=force_pure)
 
-
 def multi_layer_js_encrypt(plain_bytes: BytesLike, keys: KeysLike) -> bytes:
-    return MARKER_JS.encode("ascii") + compact_encrypt(plain_bytes, keys)
-
+    return MARKER_JS + compact_encrypt(plain_bytes, keys)
 
 def multi_layer_v4_encrypt(
     plain_bytes: BytesLike,
@@ -524,7 +446,6 @@ def multi_layer_v4_encrypt(
         data = aes_gcm_encrypt(data, k, iterations=iterations, force_pure=force_pure)
     return data
 
-
 def multi_layer_v4_decrypt(
     cipher_bytes: BytesLike,
     keys: KeysLike,
@@ -537,22 +458,17 @@ def multi_layer_v4_decrypt(
         raise ValueError("Invalid container format")
     key_list = normalize_keys(keys)
     magic = container[:8]
-    if magic == b"SALISTjs":
+    if magic in (MARKER_JS, LEGACY_MAGIC_JS):
         res = compact_decrypt(container[8:], key_list)
         if not res["verified"]:
             raise ValueError("Authentication failed or incorrect key")
         return res["data"]
-    if magic != b"SALISTv4":
+    if magic not in (CONTAINER_MAGIC_V4, LEGACY_MAGIC_V4):
         raise ValueError("Invalid container format")
     data = container
     for k in reversed(key_list):
         data = aes_gcm_decrypt(data, k, iterations=iterations, force_pure=force_pure)
     return data
-
-
-# =============================================================================
-# 5. HIGH-LEVEL TEXT ENCRYPTION / DECRYPTION / FORMAT DETECTION
-# =============================================================================
 
 def detect_format(text: str) -> Dict[str, Any]:
     if not isinstance(text, str) or len(text.strip()) < 2:
@@ -560,14 +476,13 @@ def detect_format(text: str) -> Dict[str, Any]:
     trimmed = text.strip()
     if trimmed.startswith("S:"):
         return {"type": "compact", "label": "COMPACT CIPHER", "description": "Encrypted Stream Payload"}
-    if trimmed.startswith(MARKER_V4 + ":"):
+    if trimmed.startswith(MARKER_V4 + ":") or trimmed.startswith("SALISTv4:"):
         return {"type": "v4", "label": "AES-256-GCM", "description": "Cascaded Authenticated Payload"}
-    if trimmed.startswith(MARKER + ":"):
+    if trimmed.startswith(MARKER + ":") or trimmed.startswith(LEGACY_MARKER + ":"):
         return {"type": "legacy", "label": "LEGACY CIPHER", "description": "Encrypted Stream Payload"}
     if len(trimmed) >= 8 and re.fullmatch(r"[a-fA-F0-9]{32,128}", trimmed):
         return {"type": "hash", "label": "HASH CHECKSUM", "bits": len(trimmed) * 4}
     return {"type": "unknown", "label": "UNKNOWN"}
-
 
 def encrypt_text(
     text: str,
@@ -591,7 +506,6 @@ def encrypt_text(
         return MARKER + ":" + u8b64(m_enc_legacy(plain, keys))
     raise ValueError(f"Unknown text encryption format: {fmt}")
 
-
 def decrypt_text(
     payload: str,
     keys: KeysLike,
@@ -613,11 +527,13 @@ def decrypt_text(
             "format": "compact",
             "warning": not res["verified"],
         }
-    if enc.startswith(MARKER_V4 + ":"):
-        dec = multi_layer_v4_decrypt(b64u8(enc[len(MARKER_V4) + 1:]), keys, iterations=iterations, force_pure=force_pure)
+    if enc.startswith(MARKER_V4 + ":") or enc.startswith("SALISTv4:"):
+        pref_len = len(MARKER_V4) + 1 if enc.startswith(MARKER_V4 + ":") else 9
+        dec = multi_layer_v4_decrypt(b64u8(enc[pref_len:]), keys, iterations=iterations, force_pure=force_pure)
         return {"text": utf8_decode(dec), "verified": True, "format": "v4", "warning": False}
-    if enc.startswith(MARKER + ":"):
-        dec = m_dec_legacy(b64u8(enc[len(MARKER) + 1:]), keys)
+    if enc.startswith(MARKER + ":") or enc.startswith(LEGACY_MARKER + ":"):
+        pref_len = len(MARKER) + 1 if enc.startswith(MARKER + ":") else len(LEGACY_MARKER) + 1
+        dec = m_dec_legacy(b64u8(enc[pref_len:]), keys)
         return {"text": utf8_decode(dec, errors="replace"), "verified": True, "format": "legacy", "warning": False}
 
     raw = b64u8(enc)
@@ -638,13 +554,7 @@ def decrypt_text(
             dec_leg = m_dec_legacy(raw, keys)
             return {"text": utf8_decode(dec_leg, errors="replace"), "verified": False, "format": "legacy", "warning": True}
 
-
-# =============================================================================
-# 6. SalistZip & FILE / ARCHIVE CONTAINERS
-# =============================================================================
-
-class SalistZip:
-    """ZIP Store/Unzip compatible with SalistZip in salist_core.js & salist_core.dart."""
+class SencZip:
 
     crc32 = staticmethod(crc32)
 
@@ -654,7 +564,7 @@ class SalistZip:
         with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_STORED) as zf:
             for name, content in files.items():
                 zi = zipfile.ZipInfo(name)
-                zi.flag_bits |= 0x0800  # UTF-8 filename flag
+                zi.flag_bits |= 0x0800
                 zf.writestr(zi, to_bytes(content))
         return buf.getvalue()
 
@@ -667,11 +577,10 @@ class SalistZip:
                 out[info.filename] = zf.read(info.filename)
         return out
 
-
 def pack_files_payload(files: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
     if not files:
         raise ValueError("At least one file entry is required")
-    if len(files) == 1 and not str(files[0].get("name", "")).endswith(".salist"):
+    if len(files) == 1 and not str(files[0].get("name", "")).endswith((".senc", ".salist")):
         f = files[0]
         file_bytes = to_bytes(f["data"])
         name = str(f.get("name") or "file.bin")
@@ -681,19 +590,18 @@ def pack_files_payload(files: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
             "size": int(f["size"]) if "size" in f and f["size"] is not None else len(file_bytes),
         }
         payload_data = file_bytes
-        out_name = name + ".salist"
+        out_name = name + ".senc"
     else:
         entries: Dict[str, bytes] = {}
         for idx, f in enumerate(files):
             entries[str(f.get("name") or f"file_{idx}")] = to_bytes(f["data"])
-        payload_data = SalistZip.zip_sync(entries)
+        payload_data = SencZip.zip_sync(entries)
         meta = {"name": "archive.zip", "type": "application/zip", "isZip": True}
-        out_name = "encrypted_archive.salist"
+        out_name = "encrypted_archive.senc"
 
     meta_bytes = json.dumps(meta, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     combined = struct.pack("<I", len(meta_bytes)) + meta_bytes + payload_data
     return {"payload": combined, "outName": out_name, "meta": meta}
-
 
 def unpack_files_payload(dec_bytes: BytesLike) -> Dict[str, Any]:
     buf = to_bytes(dec_bytes)
@@ -712,9 +620,8 @@ def unpack_files_payload(dec_bytes: BytesLike) -> Dict[str, Any]:
         "data": raw_data,
     }
     if result["isZip"]:
-        result["entries"] = SalistZip.unzip_sync(raw_data)
+        result["entries"] = SencZip.unzip_sync(raw_data)
     return result
-
 
 def encrypt_files(
     files: Sequence[Dict[str, Any]],
@@ -730,7 +637,6 @@ def encrypt_files(
     )
     return {"container": container, "outName": packed["outName"], "meta": packed["meta"]}
 
-
 def decrypt_files(
     cipher_bytes: BytesLike,
     keys: KeysLike,
@@ -741,15 +647,9 @@ def decrypt_files(
     dec_bytes = multi_layer_v4_decrypt(cipher_bytes, keys, iterations=iterations, force_pure=force_pure)
     return unpack_files_payload(dec_bytes)
 
-
-# =============================================================================
-# 7. PURE-PYTHON PNG CODEC (Zero Pillow/PIL Dependency)
-# =============================================================================
-
 def _png_chunk(chunk_type: bytes, data: bytes) -> bytes:
     crc = zlib.crc32(chunk_type + data) & 0xFFFFFFFF
     return struct.pack(">I", len(data)) + chunk_type + data + struct.pack(">I", crc)
-
 
 def encode_png(rgba: BytesLike, width: int, height: int) -> bytes:
     pixels = to_bytes(rgba)
@@ -770,7 +670,6 @@ def encode_png(rgba: BytesLike, width: int, height: int) -> bytes:
         + _png_chunk(b"IEND", b"")
     )
 
-
 def _paeth(a: int, b: int, c: int) -> int:
     p = a + b - c
     pa = abs(p - a)
@@ -779,7 +678,6 @@ def _paeth(a: int, b: int, c: int) -> int:
     if pa <= pb and pa <= pc:
         return a
     return b if pb <= pc else c
-
 
 def decode_png(png_bytes: BytesLike) -> Dict[str, Any]:
     buf = to_bytes(png_bytes)
@@ -888,11 +786,6 @@ def decode_png(png_bytes: BytesLike) -> Dict[str, Any]:
 
     return {"width": width, "height": height, "rgba": bytes(rgba)}
 
-
-# =============================================================================
-# 8. IMAGE PIXEL SCRAMBLING & WATERMARK
-# =============================================================================
-
 def add_watermark_rgba(rgba: bytearray) -> bytearray:
     for i, wb in enumerate(WATERMARK_BYTES):
         for b in range(8):
@@ -901,10 +794,10 @@ def add_watermark_rgba(rgba: bytearray) -> bytearray:
                 rgba[p * 4] = (rgba[p * 4] & 0xFE) | ((wb >> b) & 1)
     return rgba
 
-
 def has_watermark_rgba(rgba: BytesLike) -> bool:
     d = to_bytes(rgba)
-    matches = 0
+    m_new = 0
+    m_old = 0
     for i in range(min(len(WATERMARK_BYTES), 10)):
         e = 0
         for b in range(8):
@@ -912,9 +805,10 @@ def has_watermark_rgba(rgba: BytesLike) -> bool:
             if p * 4 < len(d):
                 e |= (d[p * 4] & 1) << b
         if e == WATERMARK_BYTES[i]:
-            matches += 1
-    return matches >= 5
-
+            m_new += 1
+        if e == LEGACY_WATERMARK_BYTES[i]:
+            m_old += 1
+    return m_new >= 5 or m_old >= 5
 
 def _derive_image_key_big(keys: KeysLike) -> int:
     key_list = normalize_keys(keys)
@@ -925,7 +819,6 @@ def _derive_image_key_big(keys: KeysLike) -> int:
         except Exception:
             pass
     return ck if ck != 0 else 123456789
-
 
 def process_image_rgba(rgba: BytesLike, keys: KeysLike, encrypt: bool) -> bytes:
     d = bytearray(to_bytes(rgba))
@@ -938,17 +831,14 @@ def process_image_rgba(rgba: BytesLike, keys: KeysLike, encrypt: bool) -> bytes:
         add_watermark_rgba(d)
     return bytes(d)
 
-
 def encrypt_image_rgba(rgba: BytesLike, keys: KeysLike) -> bytes:
     return process_image_rgba(rgba, keys, True)
-
 
 def decrypt_image_rgba(rgba: BytesLike, keys: KeysLike) -> Dict[str, Any]:
     raw = to_bytes(rgba)
     wm = has_watermark_rgba(raw)
     data = process_image_rgba(raw, keys, False)
     return {"data": data, "watermarked": wm, "verified": wm}
-
 
 def encrypt_image_png(png_bytes: BytesLike, keys: KeysLike) -> Dict[str, Any]:
     dec = decode_png(png_bytes)
@@ -958,7 +848,6 @@ def encrypt_image_png(png_bytes: BytesLike, keys: KeysLike) -> Dict[str, Any]:
         "width": dec["width"],
         "height": dec["height"],
     }
-
 
 def decrypt_image_png(png_bytes: BytesLike, keys: KeysLike) -> Dict[str, Any]:
     dec = decode_png(png_bytes)
@@ -970,11 +859,6 @@ def decrypt_image_png(png_bytes: BytesLike, keys: KeysLike) -> Dict[str, Any]:
         "watermarked": res["watermarked"],
         "verified": res["verified"],
     }
-
-
-# =============================================================================
-# 9. STEGANOGRAPHY (Block-Contrast 'SLST' + LSB Fallback 'SL...ED')
-# =============================================================================
 
 def stego_capacity(width: int, height: int) -> Dict[str, int]:
     max_chars = (width * height * 3) // 12
@@ -990,7 +874,6 @@ def stego_capacity(width: int, height: int) -> Dict[str, int]:
         "maxLsbBytes": max_lsb_bytes,
     }
 
-
 def stego_embed_rgba(rgba: BytesLike, width: int, height: int, text: str, keys: KeysLike) -> Dict[str, Any]:
     d = bytearray(to_bytes(rgba))
     if len(d) != width * height * 4:
@@ -998,7 +881,7 @@ def stego_embed_rgba(rgba: BytesLike, width: int, height: int, text: str, keys: 
     key_list = normalize_keys(keys)
     enc = compact_encrypt(utf8_encode(text), key_list)
     crc = crc32(enc) & 0xFFFF
-    payload = b"SLST" + struct.pack(">H", len(enc) & 0xFFFF) + enc + struct.pack(">H", crc)
+    payload = b"SENC" + struct.pack(">H", len(enc) & 0xFFFF) + enc + struct.pack(">H", crc)
 
     bits: List[int] = []
     for b in payload:
@@ -1054,7 +937,6 @@ def stego_embed_rgba(rgba: BytesLike, width: int, height: int, text: str, keys: 
                     d[pi + 2] = min(255, d[pi + 2] + delta)
     return {"data": bytes(d), "method": "block"}
 
-
 def stego_extract_rgba(rgba: BytesLike, width: int, height: int, keys: KeysLike) -> Dict[str, Any]:
     d = to_bytes(rgba)
     key_list = normalize_keys(keys)
@@ -1089,7 +971,7 @@ def stego_extract_rgba(rgba: BytesLike, width: int, height: int, keys: KeysLike)
                 b = (b << 1) | bits[i + j]
             out_bytes.append(b)
 
-        if len(out_bytes) >= 8 and out_bytes[:4] == b"SLST":
+        if len(out_bytes) >= 8 and out_bytes[:4] in (b"SENC", b"SLST"):
             enc_len = (out_bytes[4] << 8) | out_bytes[5]
             if enc_len > 0 and len(out_bytes) >= 8 + enc_len:
                 enc_bytes = bytes(out_bytes[6:6 + enc_len])
@@ -1136,7 +1018,6 @@ def stego_extract_rgba(rgba: BytesLike, width: int, height: int, keys: KeysLike)
                     return {"found": False, "text": None, "verified": False, "method": None}
     return {"found": False, "text": None, "verified": False, "method": None}
 
-
 def stego_embed_png(png_bytes: BytesLike, text: str, keys: KeysLike) -> Dict[str, Any]:
     dec = decode_png(png_bytes)
     res = stego_embed_rgba(dec["rgba"], dec["width"], dec["height"], text, keys)
@@ -1147,19 +1028,12 @@ def stego_embed_png(png_bytes: BytesLike, text: str, keys: KeysLike) -> Dict[str
         "method": res["method"],
     }
 
-
 def stego_extract_png(png_bytes: BytesLike, keys: KeysLike) -> Dict[str, Any]:
     dec = decode_png(png_bytes)
     return stego_extract_rgba(dec["rgba"], dec["width"], dec["height"], keys)
 
-
-# =============================================================================
-# 10. SECURITY TOOLS
-# =============================================================================
-
 def generate_key() -> str:
     return "0x" + secrets.token_hex(16).upper()
-
 
 def calculate_entropy(password: str) -> Dict[str, int]:
     if not password:
@@ -1178,7 +1052,6 @@ def calculate_entropy(password: str) -> Dict[str, int]:
     bits = math.floor(len(password) * math.log2(pool))
     pct = min(math.floor((bits / 128) * 100), 100)
     return {"bits": bits, "pct": pct}
-
 
 def generate_password(
     *,
@@ -1203,7 +1076,6 @@ def generate_password(
     pwd = "".join(secrets.choice(charset) for _ in range(length))
     return {"password": pwd, "entropy": calculate_entropy(pwd)}
 
-
 __all__ = [
     "VERSION", "MARKER", "MARKER_V4", "MARKER_JS", "PBKDF2_ITERATIONS", "WATERMARK_BYTES",
     "to_bytes", "utf8_encode", "utf8_decode", "u8b64", "b64u8", "bytes_to_hex", "hex_to_bytes",
@@ -1215,7 +1087,7 @@ __all__ = [
     "m_enc_legacy", "m_dec_legacy", "aes_gcm_encrypt", "aes_gcm_decrypt",
     "multi_layer_js_encrypt", "multi_layer_v4_encrypt", "multi_layer_v4_decrypt",
     "detect_format", "encrypt_text", "decrypt_text",
-    "SalistZip", "pack_files_payload", "unpack_files_payload", "encrypt_files", "decrypt_files",
+    "SencZip", "pack_files_payload", "unpack_files_payload", "encrypt_files", "decrypt_files",
     "encode_png", "decode_png",
     "add_watermark_rgba", "has_watermark_rgba", "process_image_rgba",
     "encrypt_image_rgba", "decrypt_image_rgba", "encrypt_image_png", "decrypt_image_png",

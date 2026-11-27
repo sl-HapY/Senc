@@ -9,7 +9,7 @@ const vm = require('vm');
 const http = require('http');
 const { spawn, spawnSync } = require('child_process');
 
-const C = require('./salist_core.js');
+const C = require('../senc/javascript/senc.js');
 
 let passed = 0;
 let failed = 0;
@@ -34,7 +34,7 @@ function bytesEqual(a, b) {
 }
 
 async function runAll() {
-    console.log('=== SalistCore Comprehensive Test Suite (v' + C.VERSION + ') ===\n');
+    console.log('=== Senc Comprehensive Test Suite (v' + C.VERSION + ') ===\n');
 
     // -------------------------------------------------------------------------
     console.log('1. Encoding & Byte Utilities');
@@ -161,7 +161,7 @@ async function runAll() {
 
         // Encrypt with async WebCrypto path, decrypt with sync Node/Pure path
         const c1 = await C.aesGcmEncrypt(plain, pass);
-        assert.strictEqual(C.utf8Decode(c1.subarray(0, 8)), 'SALISTv4');
+        assert.strictEqual(C.utf8Decode(c1.subarray(0, 8)), 'SENCv4.0');
         const d1 = C.aesGcmDecryptSync(c1, pass);
         assert.ok(bytesEqual(d1, plain));
 
@@ -218,7 +218,7 @@ async function runAll() {
         const keys = ['LayerOne!', 'LayerTwo@', 'LayerThree#'];
         const txt = 'Top secret V4 text 🚀 سالیست';
         const encV4 = await C.encryptText(txt, keys, { format: 'v4' });
-        assert.ok(encV4.startsWith('SALISTv4:'));
+        assert.ok(encV4.startsWith('SENCv4:'));
         assert.strictEqual(C.detectFormat(encV4).type, 'v4');
 
         const decV4 = await C.decryptText(encV4, keys);
@@ -227,7 +227,7 @@ async function runAll() {
         assert.strictEqual(decV4.format, 'v4');
 
         // Prefixless V4 auto-trial
-        const decV4NoPrefix = await C.decryptText(encV4.slice('SALISTv4:'.length), keys);
+        const decV4NoPrefix = await C.decryptText(encV4.slice('SENCv4:'.length), keys);
         assert.strictEqual(decV4NoPrefix.text, txt);
         assert.strictEqual(decV4NoPrefix.verified, true);
 
@@ -236,7 +236,7 @@ async function runAll() {
 
         // SALISTjs fallback container compatibility
         const jsCont = C.multiLayerJsEncrypt(C.utf8Encode(txt), keys);
-        assert.strictEqual(C.utf8Decode(jsCont.subarray(0, 8)), 'SALISTjs');
+        assert.strictEqual(C.utf8Decode(jsCont.subarray(0, 8)), 'SENCjs.0');
         const decJs = await C.multiLayerV4Decrypt(jsCont, keys);
         assert.strictEqual(C.utf8Decode(decJs), txt);
         await assert.rejects(() => C.multiLayerV4Decrypt(jsCont, ['bad']));
@@ -246,7 +246,7 @@ async function runAll() {
         const keys = [C.generateKey(), '0x123456789ABCDEF0123456789ABCDEF0'];
         const txt = 'Legacy message 123 سلام';
         const enc = await C.encryptText(txt, keys, { format: 'legacy' });
-        assert.ok(enc.startsWith('SALIST:'));
+        assert.ok(enc.startsWith('SENC:'));
         assert.strictEqual(C.detectFormat(enc).type, 'legacy');
         const dec = await C.decryptText(enc, keys);
         assert.strictEqual(dec.text, txt);
@@ -260,7 +260,7 @@ async function runAll() {
         const data = crypto.randomBytes(16384);
         const keys = ['file-key-1', 'file-key-2'];
         const enc = await C.encryptFiles([{ name: 'گزارش.bin', type: 'application/octet-stream', size: data.length, data }], keys);
-        assert.strictEqual(enc.outName, 'گزارش.bin.salist');
+        assert.strictEqual(enc.outName, 'گزارش.bin.senc');
         const dec = await C.decryptFiles(enc.container, keys);
         assert.strictEqual(dec.name, 'گزارش.bin');
         assert.strictEqual(dec.isZip, false);
@@ -274,7 +274,7 @@ async function runAll() {
         const keys = ['zip-k1', 'zip-k2'];
 
         const enc = await C.encryptFiles([f1, f2, f3], keys);
-        assert.strictEqual(enc.outName, 'encrypted_archive.salist');
+        assert.strictEqual(enc.outName, 'encrypted_archive.senc');
         const dec = await C.decryptFiles(enc.container, keys);
         assert.strictEqual(dec.isZip, true);
         assert.strictEqual(dec.name, 'archive.zip');
@@ -284,7 +284,7 @@ async function runAll() {
 
         // Single .salist file must also pack as ZIP per app.js rule
         const rewrap = await C.encryptFiles([{ name: 'inner.salist', data: enc.container }], keys);
-        assert.strictEqual(rewrap.outName, 'encrypted_archive.salist');
+        assert.strictEqual(rewrap.outName, 'encrypted_archive.senc');
         const decRewrap = await C.decryptFiles(rewrap.container, keys);
         assert.strictEqual(decRewrap.isZip, true);
         assert.ok(bytesEqual(decRewrap.entries['inner.salist'], enc.container));
@@ -439,8 +439,8 @@ async function runAll() {
     // -------------------------------------------------------------------------
     console.log('\n9. Bare-Metal Pure-JS Sandbox (No Node, No WebCrypto, No Buffer, No TextEncoder, No btoa)');
     // -------------------------------------------------------------------------
-    await test('Execute SalistCore in stripped VM sandbox with zero WebCrypto/Node/Buffer/TextEncoder', async () => {
-        const code = fs.readFileSync(path.join(__dirname, 'salist_core.js'), 'utf8').replace(/^#![^\n]*\n/, '');
+    await test('Execute Senc in stripped VM sandbox with zero WebCrypto/Node/Buffer/TextEncoder', async () => {
+        const code = fs.readFileSync(path.join(__dirname, '..', 'senc', 'javascript', 'senc.js'), 'utf8').replace(/^#![^\n]*\n/, '');
         const sandbox = {
             Uint8Array, Int8Array, Uint16Array, Int16Array, Uint32Array, Int32Array,
             ArrayBuffer, DataView, Array, Object, String, Number, Boolean, BigInt, Math, JSON, Map, Set,
@@ -457,7 +457,7 @@ async function runAll() {
         sandbox.self = sandbox;
         vm.runInNewContext(code, sandbox);
 
-        const SC_VM = sandbox.SalistCore;
+        const SC_VM = sandbox.Senc;
         assert.ok(SC_VM);
         assert.strictEqual(SC_VM.hasSubtle(), false);
 
@@ -468,7 +468,7 @@ async function runAll() {
         assert.strictEqual(dec.text, msg);
         assert.strictEqual(dec.verified, true);
 
-        // Decrypt with Host Node.js SalistCore too! (Cross-engine parity)
+        // Decrypt with Host Node.js Senc too! (Cross-engine parity)
         const decHost = await C.decryptText(enc, ['vm-key-1', 'vm-key-2'], { iterations: 2000 });
         assert.strictEqual(decHost.text, msg);
 
@@ -481,7 +481,7 @@ async function runAll() {
     });
 
     await test('Flutter/QuickJS simulation (NO crypto object at all, seeded via entropyBase64)', async () => {
-        const code = fs.readFileSync(path.join(__dirname, 'salist_core.js'), 'utf8').replace(/^#![^\n]*\n/, '');
+        const code = fs.readFileSync(path.join(__dirname, '..', 'senc', 'javascript', 'senc.js'), 'utf8').replace(/^#![^\n]*\n/, '');
         const sandbox = {
             Uint8Array, Int8Array, Uint16Array, Int16Array, Uint32Array, Int32Array,
             ArrayBuffer, DataView, Array, Object, String, Number, Boolean, BigInt, Math, JSON, Map, Set,
@@ -490,7 +490,7 @@ async function runAll() {
         sandbox.globalThis = sandbox;
         vm.runInNewContext(code, sandbox);
 
-        const Q = sandbox.SalistCore;
+        const Q = sandbox.Senc;
         const infoBefore = JSON.parse(Q.rpcJsonSync(JSON.stringify({ op: 'info' }))).result;
         assert.strictEqual(infoBefore.hasNativeCsprng, false);
         assert.strictEqual(infoBefore.hasDrbgSeed, false);
@@ -520,7 +520,7 @@ async function runAll() {
     await test('CLI commands: keygen, hash, text, file, image, stego', () => {
         const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'salist-cli-'));
         try {
-            const corePath = path.join(__dirname, 'salist_core.js');
+            const corePath = path.join(__dirname, '..', 'senc', 'javascript', 'senc.js');
 
             // text encrypt/decrypt
             const rEnc = spawnSync(process.execPath, [corePath, 'text', 'encrypt', '-k', 'k1', '-k', 'k2', '-t', 'CLI Test 🚀'], { encoding: 'utf8' });
@@ -568,7 +568,7 @@ async function runAll() {
     });
 
     await test('--stdio JSON-Lines persistent RPC worker', async () => {
-        const corePath = path.join(__dirname, 'salist_core.js');
+        const corePath = path.join(__dirname, '..', 'senc', 'javascript', 'senc.js');
         const child = spawn(process.execPath, [corePath, '--stdio'], { stdio: ['pipe', 'pipe', 'pipe'] });
         const lines = [];
         let buf = '';
@@ -598,7 +598,7 @@ async function runAll() {
     });
 
     await test('--serve HTTP JSON RPC server', async () => {
-        const corePath = path.join(__dirname, 'salist_core.js');
+        const corePath = path.join(__dirname, '..', 'senc', 'javascript', 'senc.js');
         const port = 16779;
         const child = spawn(process.execPath, [corePath, '--serve', '--port', String(port)], { stdio: ['ignore', 'pipe', 'pipe'] });
         try {
@@ -627,7 +627,7 @@ async function runAll() {
                 req.end();
             });
             assert.strictEqual(rpcOut.ok, true);
-            assert.ok(rpcOut.result.payload.startsWith('SALISTv4:'));
+            assert.ok(rpcOut.result.payload.startsWith('SENCv4:'));
             const dec = await C.decryptText(rpcOut.result.payload, ['http-k']);
             assert.strictEqual(dec.text, 'HTTP RPC Test');
         } finally {
@@ -640,7 +640,7 @@ async function runAll() {
 import base64, hashlib, io, json, subprocess, sys, zipfile, zlib, struct
 
 proc = subprocess.Popen(
-    ["node", r"${path.join(__dirname, 'salist_core.js').replace(/\\/g, '\\\\')}", "--stdio"],
+    ["node", r"${path.join(__dirname, '..', 'senc', 'javascript', 'senc.js').replace(/\\/g, '\\\\')}", "--stdio"],
     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8"
 )
 
@@ -652,9 +652,9 @@ def call(op, params):
     return res["result"]
 
 # 1. Text V4 encrypt & decrypt from Python
-enc = call("text.encrypt", {"text": "Python <-> SalistCore سلام 🔐", "keys": ["py-k1", "py-k2"], "format": "v4"})
+enc = call("text.encrypt", {"text": "Python <-> Senc سلام 🔐", "keys": ["py-k1", "py-k2"], "format": "v4"})
 dec = call("text.decrypt", {"payload": enc["payload"], "keys": ["py-k1", "py-k2"]})
-assert dec["text"] == "Python <-> SalistCore سلام 🔐" and dec["verified"] is True
+assert dec["text"] == "Python <-> Senc سلام 🔐" and dec["verified"] is True
 
 # 2. Hash cross-check against Python hashlib
 h = call("hash", {"input": "Salist Cross-Lang Test"})
@@ -662,7 +662,7 @@ assert h["md5"] == hashlib.md5(b"Salist Cross-Lang Test").hexdigest()
 assert h["sha256"] == hashlib.sha256(b"Salist Cross-Lang Test").hexdigest()
 assert h["sha512"] == hashlib.sha512(b"Salist Cross-Lang Test").hexdigest()
 
-# 3. Create standard compressed PNG in Python (filter=1 Sub, zlib compressed) -> SalistCore stego -> verify
+# 3. Create standard compressed PNG in Python (filter=1 Sub, zlib compressed) -> Senc stego -> verify
 w, h_px = 96, 64
 raw_rows = bytearray()
 for y in range(h_px):
@@ -682,7 +682,7 @@ emb = call("stego.embed", {"pngBase64": base64.b64encode(py_png).decode(), "text
 ext = call("stego.extract", {"pngBase64": emb["pngBase64"], "keys": ["pk"]})
 assert ext["found"] and ext["verified"] and ext["text"] == "PyStegoSecret!"
 
-# 4. File encrypt in SalistCore -> decrypt -> verify ZIP
+# 4. File encrypt in Senc -> decrypt -> verify ZIP
 f_enc = call("file.encrypt", {
     "keys": ["zk"],
     "files": [
@@ -705,8 +705,8 @@ print("PYTHON_CROSS_LANG_OK")
     });
 
     await test('app.js loads cleanly alongside salist_core.js in simulated Browser DOM', () => {
-        const coreCode = fs.readFileSync(path.join(__dirname, 'salist_core.js'), 'utf8').replace(/^#![^\n]*\n/, '');
-        const appCode = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
+        const coreCode = fs.readFileSync(path.join(__dirname, '..', 'senc', 'javascript', 'senc.js'), 'utf8').replace(/^#![^\n]*\n/, '');
+        const appCode = fs.readFileSync(path.join(__dirname, '..', 'web', 'app.js'), 'utf8');
         const domListeners = {};
         const dummyEl = () => ({
             style: {}, classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
